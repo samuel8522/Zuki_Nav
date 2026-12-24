@@ -27,8 +27,8 @@ android {
         minSdk = 29
         targetSdk = 35
         // CI passes -PappVersionName / -PappVersionCode from the git tag.
-        versionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 1
-        versionName = (project.findProperty("appVersionName") as String?) ?: "0.1.0"
+        versionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 2
+        versionName = (project.findProperty("appVersionName") as String?) ?: "0.2.0-throttletrail"
     }
 
     signingConfigs {

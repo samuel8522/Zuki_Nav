@@ -52,10 +52,11 @@ class MainActivity : Activity() {
     private val tabViews = ArrayList<Pair<Tab, LinearLayout>>()
 
     enum class Tab(val label: String, val icon: Int) {
-        RIDE("Ride", R.drawable.ic_tab_ride),
-        TRIPS("Trips", R.drawable.ic_tab_trips),
-        BIKE("Bike", R.drawable.ic_tab_bike),
-        SETTINGS("Settings", R.drawable.ic_tab_settings),
+        RIDES("Rides", R.drawable.ic_tab_trips),
+        EXPLORE("Explore", R.drawable.ic_globe),
+        LIVE("Live", R.drawable.ic_tab_ride),
+        SPEEDO("Speedo", R.drawable.ic_sec_gauge),
+        GARAGE("Garage", R.drawable.ic_tab_bike),
     }
 
     private val screens = HashMap<String, Screen>()
@@ -76,7 +77,7 @@ class MainActivity : Activity() {
         styleSystemBars(light)
         // After a theme change the app reopens on the tab it was on.
         val reopen = savedInstanceState?.getString(STATE_TAB)?.let { n -> Tab.entries.firstOrNull { it.name == n } }
-        if (setupComplete()) showTab(reopen ?: Tab.RIDE) else showSetup()
+        showTab(reopen ?: Tab.RIDES)
         checkForUpdateIfDue()
         openRefillFrom(intent)
         openMaintenanceFrom(intent)
@@ -94,14 +95,14 @@ class MainActivity : Activity() {
         setIntent(intent)
         openRefillFrom(intent)
         openMaintenanceFrom(intent)
-        if (intent.getBooleanExtra(EXTRA_OPEN_RIDE, false) && setupComplete()) showTab(Tab.RIDE)
+        if (intent.getBooleanExtra(EXTRA_OPEN_RIDE, false)) showTab(Tab.LIVE)
     }
 
     /** From a maintenance reminder notification: opens the Service tab. */
     private fun openMaintenanceFrom(intent: Intent?) {
         if (intent?.getBooleanExtra(EXTRA_MAINTENANCE, false) != true) return
         intent.removeExtra(EXTRA_MAINTENANCE)
-        if (setupComplete()) showBikeSection(BIKE_SERVICE)
+        showBikeSection(BIKE_SERVICE)
     }
 
     /** From the "Refuelled?" notification: opens that refill's form. */
@@ -298,11 +299,11 @@ class MainActivity : Activity() {
 
     @Deprecated("Back from Setup returns to the tabs")
     override fun onBackPressed() {
-        if (current is TripDetailScreen) showTab(Tab.TRIPS)
+        if (current is TripDetailScreen) showTab(Tab.RIDES)
         else if (current is StopsScreen) showTrip((current as StopsScreen).tripId)
         else if (current is DashTestScreen) showSettingsPage(SettingsScreen.PAGE_TROUBLESHOOTING)
-        else if (current is AboutScreen || current is SettingsPage) showTab(Tab.SETTINGS)
-        else if (current is SetupScreen && setupComplete()) showTab(Tab.RIDE) else {
+        else if (current is TalkScreen) showTab(Tab.EXPLORE)
+        else if (current is AboutScreen || current is SettingsPage || current is SetupScreen) showTab(Tab.EXPLORE) else {
             @Suppress("DEPRECATION")
             super.onBackPressed()
         }
@@ -333,6 +334,9 @@ class MainActivity : Activity() {
                 contentDescription = tab.label
                 background = ui.pressable(Palette.NAV_BG, 20)
                 addView(ui.icon(tab.icon, 22, Palette.MUTED), LinearLayout.LayoutParams(ui.dp(22), ui.dp(22)))
+                if (tab == Tab.LIVE) {
+                    background = ui.rounded(android.graphics.Color.rgb(220, 38, 38), 20)
+                }
                 addView(ui.text(tab.label, 11f, Palette.MUTED, Ui.Weight.MEDIUM).apply { gravity = Gravity.CENTER })
                 setOnClickListener { showTab(tab) }
             }
@@ -387,7 +391,7 @@ class MainActivity : Activity() {
         tabDock.visibility = View.VISIBLE
         padContent()
         for ((t, item) in tabViews) {
-            val color = if (t == tab) Palette.ACCENT_SOFT else Palette.MUTED
+            val color = if (t == Tab.LIVE) android.graphics.Color.WHITE else if (t == tab) Palette.ACCENT_SOFT else Palette.MUTED
             (item.getChildAt(0) as android.widget.ImageView).imageTintList = android.content.res.ColorStateList.valueOf(color)
             (item.getChildAt(1) as TextView).apply {
                 setTextColor(color)
@@ -397,14 +401,15 @@ class MainActivity : Activity() {
         }
         swapTo(
             when (tab) {
-                Tab.RIDE -> screen("ride") { RideScreen(this) }
-                Tab.TRIPS -> screen("trips") { TripsScreen(this) }
-                Tab.BIKE -> when (bikeSection) {
+                Tab.RIDES -> screen("trips") { TripsScreen(this) }
+                Tab.EXPLORE -> screen("explore") { ExploreScreen(this) }
+                Tab.LIVE -> screen("ride") { RideScreen(this) }
+                Tab.SPEEDO -> screen("speedo") { SpeedoScreen(this) }
+                Tab.GARAGE -> when (bikeSection) {
                     BIKE_THERMALS -> screen("thermals") { ThermalsScreen(this) }
                     BIKE_SERVICE -> screen("maintenance") { MaintenanceScreen(this) }
                     else -> screen("fuel") { FuelScreen(this) }
                 }
-                Tab.SETTINGS -> screen("settings") { SettingsScreen(this) }
             },
         )
     }
@@ -417,13 +422,17 @@ class MainActivity : Activity() {
 
     fun showDashTest() = swapTo(screen("dash") { DashTestScreen(this) })
 
+    fun showTalk() = swapTo(screen("talk") { TalkScreen(this) })
+
+    fun showSettingsTab() = swapTo(screen("settings") { SettingsScreen(this) })
+
     /** Which part of the Bike tab is open: Fuel, Thermals or Service. */
     private var bikeSection = BIKE_FUEL
 
     /** Opens the Bike tab on Fuel, Thermals or Service. */
     fun showBikeSection(section: Int) {
         bikeSection = section
-        showTab(Tab.BIKE)
+        showTab(Tab.GARAGE)
     }
 
     /** "Bike" and the Fuel / Thermals / Service switcher, at the top of each of the three. */
@@ -433,7 +442,8 @@ class MainActivity : Activity() {
         }
         return ui.vstack(
             10,
-            ui.title("Bike").apply { setPadding(ui.dp(4), 0, 0, 0) },
+            ui.title("Garage").apply { setPadding(ui.dp(4), 0, 0, 0) },
+            ui.text("Suzuki V-Strom SX 250 · 249 cc · 12 L tank · Tyres 22 PSI front / 29 PSI rear · USB-A near headlamp (handlebar USB-C extension planned)", 13f, Palette.MUTED),
             switcher,
         )
     }

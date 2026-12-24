@@ -105,7 +105,7 @@ class TripDetailScreen(host: MainActivity, private val id: Long) : Screen(host) 
             isFocusable = true
             contentDescription = "Back to Trips"
             setPadding(ui.dp(4), 0, ui.dp(14), ui.dp(4))
-            setOnClickListener { host.showTab(MainActivity.Tab.TRIPS) }
+            setOnClickListener { host.showTab(MainActivity.Tab.RIDES) }
         }
         val header = LinearLayout(ui.ctx).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -209,7 +209,7 @@ class TripDetailScreen(host: MainActivity, private val id: Long) : Screen(host) 
     private fun trip(): Trip? = TripStore.all(host).firstOrNull { it.id == id }
 
     private fun render() {
-        val t = trip() ?: run { host.showTab(MainActivity.Tab.TRIPS); return }
+        val t = trip() ?: run { host.showTab(MainActivity.Tab.RIDES); return }
         val is24 = DateFormat.is24HourFormat(host)
         title.text = TripFormat.title(t)
         star.text = if (t.starred) "★" else "☆"
@@ -378,7 +378,7 @@ class TripDetailScreen(host: MainActivity, private val id: Long) : Screen(host) 
             .setMessage(TripFormat.title(t) + " will be removed.")
             .setPositiveButton("Delete") { _, _ ->
                 TripStore.delete(host, t.id)
-                host.showTab(MainActivity.Tab.TRIPS)
+                host.showTab(MainActivity.Tab.RIDES)
             }
             .setNegativeButton("Cancel", null)
             .show()

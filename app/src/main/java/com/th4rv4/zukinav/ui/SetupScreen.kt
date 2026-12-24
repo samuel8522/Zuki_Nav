@@ -236,7 +236,7 @@ class SetupScreen(host: MainActivity) : Screen(host) {
         if (!host.setupComplete()) return
         prefs.restoredNote = null
         if (DashService.instance == null) host.startLink()
-        host.showTab(MainActivity.Tab.RIDE)
+        host.showTab(MainActivity.Tab.LIVE)
     }
 
     // ---- scanning -------------------------------------------------------------

@@ -175,7 +175,7 @@ class SettingsScreen(host: MainActivity) : Screen(host) {
             is SettingsIndex.Target.Page ->
                 if (target.key == SettingsKeys.MENU) searchBox.setText("") else host.showSettingsPage(target.key)
             is SettingsIndex.Target.Bike -> host.showBikeSection(target.section)
-            SettingsIndex.Target.Trips -> host.showTab(MainActivity.Tab.TRIPS)
+            SettingsIndex.Target.Trips -> host.showTab(MainActivity.Tab.RIDES)
             SettingsIndex.Target.Checklist -> host.showSettingsPage(PAGE_CHECKLIST)
         }
     }
@@ -831,7 +831,7 @@ class SettingsPage(
             isFocusable = true
             contentDescription = "Back to Settings"
             setPadding(ui.dp(4), 0, ui.dp(14), ui.dp(4))
-            setOnClickListener { host.showTab(MainActivity.Tab.SETTINGS) }
+            setOnClickListener { host.showSettingsTab() }
         }
         val header = LinearLayout(ui.ctx).apply {
             orientation = LinearLayout.HORIZONTAL

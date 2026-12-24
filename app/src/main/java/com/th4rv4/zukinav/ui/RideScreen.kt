@@ -114,7 +114,7 @@ class RideScreen(host: MainActivity) : Screen(host) {
         val titleRow = LinearLayout(ui.ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(ui.title("Ride"), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = ui.dp(10) })
+            addView(ui.title("Live"), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = ui.dp(10) })
             addView(statusSlot)
         }
         val header = LinearLayout(ui.ctx).apply {
@@ -152,7 +152,7 @@ class RideScreen(host: MainActivity) : Screen(host) {
         rideCard = ui.card(rideMain, savedRow, gapDp = 0).apply {
             isClickable = true
             isFocusable = true
-            setOnClickListener { host.showTab(MainActivity.Tab.TRIPS) }
+            setOnClickListener { host.showTab(MainActivity.Tab.RIDES) }
         }
 
 

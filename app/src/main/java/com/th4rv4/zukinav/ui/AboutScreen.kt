@@ -18,7 +18,7 @@ class AboutScreen(host: MainActivity) : Screen(host) {
             isFocusable = true
             contentDescription = "Back to Settings"
             setPadding(ui.dp(4), 0, ui.dp(14), ui.dp(4))
-            setOnClickListener { host.showTab(MainActivity.Tab.SETTINGS) }
+            setOnClickListener { host.showSettingsTab() }
         }
         val header = LinearLayout(ui.ctx).apply {
             orientation = LinearLayout.HORIZONTAL

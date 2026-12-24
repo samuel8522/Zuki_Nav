@@ -63,7 +63,7 @@ class StopsScreen(host: MainActivity, val tripId: Long) : Screen(host) {
     private fun trip(): Trip? = TripStore.all(host).firstOrNull { it.id == tripId }
 
     private fun render() {
-        val t = trip() ?: run { host.showTab(MainActivity.Tab.TRIPS); return }
+        val t = trip() ?: run { host.showTab(MainActivity.Tab.RIDES); return }
         subtitle.text = TripFormat.title(t) + (TripFormat.stops(t)?.let { " · $it" } ?: "")
         timeline.removeAllViews()
         // A ride with a warm-up but no stops: one part, start to end.

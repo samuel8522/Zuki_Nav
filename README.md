@@ -400,3 +400,20 @@ ui/         screens (Ride, Trips, Dash Test, Settings, Setup), themes and shared
 ## License
 
 MIT
+
+## ThrottleTrail features (0.2.0)
+
+ThrottleTrail + Suzuki Cluster features from `throttletrail-and-suzuki-cluster.md`
+are implemented in the native app: five bottom tabs (Rides, Explore, red Live,
+Speedo, Garage), Explore tiles (Talk, Cluster Dash, Plan Trip with Google Maps
+handoff, SOS test with 30 s I'm OK countdown, nearby petrol/service/food,
+expenses, route ideas, music), Speedo (cluster speed first, GPS fallback,
+digital/analog/sport/minimal/adventure themes, phone-sensor lean with
+calibration and max L/R, estimated gear labelled estimated), Talk channels
+(create/join by 6-letter code, Available/Busy presence, hold-to-talk UI with
+beep, local messages/history), and Garage (fuel, thermals, service log).
+Existing Zuki Nav cluster BLE, trips, fuel and maintenance remain.
+
+Honest limits: live two-phone Talk voice transport is not connected in this
+APK yet (channels/messages are local), and cluster WhatsApp/SMS/missed/Clear
+indicators still need parked retest on the physical cluster.

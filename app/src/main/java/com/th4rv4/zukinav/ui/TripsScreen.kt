@@ -78,7 +78,7 @@ class TripsScreen(host: MainActivity) : Screen(host) {
             gapDp = 10,
         )
         view = host.page(
-            ui.title("Trips").apply { setPadding(ui.dp(4), 0, 0, 0) },
+            ui.title("Rides").apply { setPadding(ui.dp(4), 0, 0, 0) },
             recapCard,
             monthCard,
             ui.segmented(listOf("All", "Starred"), 0, fill = true) { starredOnly = it == 1; render() },

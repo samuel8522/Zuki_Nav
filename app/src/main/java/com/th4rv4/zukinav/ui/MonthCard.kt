@@ -76,7 +76,7 @@ class MonthCard(private val host: MainActivity) {
             isClickable = true
             isFocusable = true
             background = ui.pressable(0, 12)
-            setOnClickListener { host.showTab(MainActivity.Tab.TRIPS) }
+            setOnClickListener { host.showTab(MainActivity.Tab.RIDES) }
             addView(head)
             addView(ui.hstack(0, column(km, "km"), column(rides, "Rides"), column(time, "Riding"), weighted = true),
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(4) })
