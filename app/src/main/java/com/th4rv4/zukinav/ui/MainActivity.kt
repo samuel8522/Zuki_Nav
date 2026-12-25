@@ -78,6 +78,7 @@ class MainActivity : Activity() {
         // After a theme change the app reopens on the tab it was on.
         val reopen = savedInstanceState?.getString(STATE_TAB)?.let { n -> Tab.entries.firstOrNull { it.name == n } }
         showTab(reopen ?: Tab.RIDES)
+        if (prefs.backupPending) com.th4rv4.zukinav.backup.DriveExportWorker.enqueue(this)
         checkForUpdateIfDue()
         openRefillFrom(intent)
         openMaintenanceFrom(intent)

@@ -34,7 +34,7 @@ object Backup {
 
     /** Settings that belong to this install only, so a restore leaves them alone. */
     private val LOCAL_KEYS = setOf(
-        Prefs.K_BACKUP_URI, Prefs.K_BACKUP_FOLDER, Prefs.K_BACKUP_LAST, Prefs.K_BACKUP_LAST_SIZE, Prefs.K_BACKUP_AFTER_TRIP,
+        Prefs.K_BACKUP_URI, Prefs.K_BACKUP_FOLDER, Prefs.K_BACKUP_LAST, Prefs.K_BACKUP_LAST_SIZE, Prefs.K_BACKUP_AFTER_TRIP, Prefs.K_BACKUP_PENDING, Prefs.K_BACKUP_STATUS,
         "active_trip", Prefs.K_CONTACTS_DENIALS,
     )
 
@@ -171,10 +171,14 @@ object Backup {
             prefs.backupUri = doc.toString()
             prefs.backupLastAt = info.createdAt
             prefs.backupLastSize = info.bytes
+            prefs.backupPending = false
+            prefs.backupStatus = "Exported $name (${info.trips} trips)"
             AppLog.d("Backup", "Backed up ${info.trips} trips to $name")
             true
         } catch (e: Exception) {
             AppLog.d("Backup", "Could not back up: $e")
+            prefs.backupPending = true
+            prefs.backupStatus = "Export pending - will retry: ${e.message ?: e.javaClass.simpleName}"
             false
         }
     }
@@ -196,7 +200,21 @@ object Backup {
         val prefs = Prefs(ctx)
         if (!prefs.backupAfterTrip || prefs.backupFolder == null) return
         val app = ctx.applicationContext
-        Thread { toSavedFolder(app) }.start()
+        prefs.backupPending = true
+        prefs.backupStatus = "Trip ended - export queued"
+        DriveExportWorker.enqueue(app)
+        Thread { if (!toSavedFolder(app)) DriveExportWorker.enqueue(app) }.start()
+    }
+
+    /** Manual Export now (Settings). Returns via [done] on a background thread. */
+    fun exportNow(ctx: Context, done: (Boolean) -> Unit) {
+        val app = ctx.applicationContext
+        Prefs(app).backupPending = true
+        Thread {
+            val ok = toSavedFolder(app)
+            if (!ok) DriveExportWorker.enqueue(app)
+            done(ok)
+        }.start()
     }
 
     @Suppress("DEPRECATION")

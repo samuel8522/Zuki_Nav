@@ -245,6 +245,13 @@ class Prefs(context: Context) {
     var backupAfterTrip: Boolean
         get() = sp.getBoolean(K_BACKUP_AFTER_TRIP, false)
         set(v) = sp.edit().putBoolean(K_BACKUP_AFTER_TRIP, v).apply()
+    /** True when a trip-end export still has to reach the chosen (Drive) folder. */
+    var backupPending: Boolean
+        get() = sp.getBoolean(K_BACKUP_PENDING, false)
+        set(v) = sp.edit().putBoolean(K_BACKUP_PENDING, v).apply()
+    var backupStatus: String?
+        get() = sp.getString(K_BACKUP_STATUS, null)
+        set(v) = sp.edit().putString(K_BACKUP_STATUS, v).apply()
 
     /** Every setting with its type, for a backup; [skip] keys are left out. */
     fun exportAll(skip: Set<String>): org.json.JSONObject {
@@ -444,6 +451,8 @@ class Prefs(context: Context) {
         const val K_BACKUP_LAST = "backup_last"
         const val K_BACKUP_LAST_SIZE = "backup_last_size"
         const val K_BACKUP_AFTER_TRIP = "backup_after_trip"
+        const val K_BACKUP_PENDING = "backup_pending"
+        const val K_BACKUP_STATUS = "backup_status"
         private const val K_REJECT_ALWAYS = "reject_unknown_always"
         private const val K_REJECT_REPEAT = "reject_unknown_repeat"
         private const val K_REJECT_DASH = "reject_unknown_dash"

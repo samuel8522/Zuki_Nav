@@ -651,24 +651,23 @@ class SettingsScreen(host: MainActivity) : Screen(host) {
             fileValue.text = if (folder == null) "Not chosen yet"
             else com.th4rv4.zukinav.backup.Backup.displayName(host, folder, tree = true) ?: "Chosen folder"
             val last = prefs.backupUri?.let { com.th4rv4.zukinav.backup.Backup.displayName(host, android.net.Uri.parse(it), tree = false) }
-            lastValue.text = if (prefs.backupLastAt > 0) {
+            lastValue.text = if (prefs.backupPending) (prefs.backupStatus ?: "Export pending - will retry") else if (prefs.backupLastAt > 0) {
                 listOfNotNull(whenText(prefs.backupLastAt), sizeText(prefs.backupLastSize), last).joinToString(" · ")
-            } else "Never"
+            } else prefs.backupStatus ?: "Never"
             lastValue.setTextColor(if (prefs.backupLastAt > 0) Palette.OK else Palette.MUTED)
         }
 
         fun backUp() {
             if (busy[0]) return
             busy[0] = true
-            host.toast("Backing up…")
+            host.toast("Exporting…")
             Thread {
-                val ok = com.th4rv4.zukinav.backup.Backup.toSavedFolder(host)
+                val ok = com.th4rv4.zukinav.backup.Backup.toSavedFolder(host) // manual export
                 host.runOnUiThread {
                     busy[0] = false
                     refresh()
-                    if (ok) host.toast("Backed up") else {
-                        host.toast("Couldn't save the backup there. Pick the folder again.")
-                        prefs.backupFolder = null
+                    if (ok) host.toast("Exported to chosen folder") else {
+                        host.toast("Export pending, will retry. Check folder permission.")
                         refresh()
                     }
                 }
@@ -680,6 +679,7 @@ class SettingsScreen(host: MainActivity) : Screen(host) {
                 if (uri == null) return@chooseBackupFolder
                 com.th4rv4.zukinav.backup.Backup.keepAccess(host, uri)
                 prefs.backupFolder = uri.toString()
+                prefs.backupAfterTrip = true
                 refresh()
                 if (thenBackUp) backUp()
             }
@@ -687,24 +687,24 @@ class SettingsScreen(host: MainActivity) : Screen(host) {
 
         fun restore() = host.restoreFromBackup()
 
-        val fileRow = ui.row("Backup Folder", null, ui.text("Change", 13f, Palette.ACCENT_SOFT, Ui.Weight.MEDIUM)).apply {
+        val fileRow = ui.row("Auto-export folder (Google Drive)", null, ui.text("Change", 13f, Palette.ACCENT_SOFT, Ui.Weight.MEDIUM)).apply {
             ((getChildAt(0) as? LinearLayout) ?: this).addView(fileValue)
             isClickable = true
             isFocusable = true
             setOnClickListener { choose(thenBackUp = false) }
         }
         return SettingsPage(
-            host, "Backup & Restore",
+            host, "Backup & Drive Export",
             listOf(
                 ui.listCard(
                     fileRow,
-                    ui.row("Last Backup").apply { ((getChildAt(0) as? LinearLayout) ?: this).addView(lastValue) },
-                    ui.switchRow("Back Up After Every Trip", "Makes a fresh backup each time a ride is saved", prefs.backupAfterTrip) {
+                    ui.row("Last export / status").apply { ((getChildAt(0) as? LinearLayout) ?: this).addView(lastValue) },
+                    ui.switchRow("Auto-export after every trip", "Exports trips, routes and fuel to the chosen Drive folder each time a ride ends; retries if offline", prefs.backupAfterTrip) {
                         prefs.backupAfterTrip = it
                         if (it && prefs.backupFolder == null) choose(thenBackUp = true)
                     },
                 ),
-                ui.button("Back Up Now", Ui.Btn.PRIMARY, 50) { if (prefs.backupFolder == null) choose(thenBackUp = true) else backUp() },
+                ui.button("Export now", Ui.Btn.PRIMARY, 50) { if (prefs.backupFolder == null) choose(thenBackUp = true) else backUp() },
                 ui.button("Restore From Backup", Ui.Btn.SECONDARY, 50) { restore() },
                 ui.text(
                     "Each backup is named with its date and time, like ZukiNav-2026-11-15_21-14.zip, and replaces the " +
