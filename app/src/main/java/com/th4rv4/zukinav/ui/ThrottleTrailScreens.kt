@@ -174,6 +174,10 @@ class ExploreScreen(host: MainActivity) : Screen(host) {
                 tile(host, R.drawable.ic_sec_wrench, "Service Nearby") { maps("motorcycle service near me") },
                 tile(host, R.drawable.ic_globe, "Food Nearby") { maps("restaurant near me") },
                 tile(host, R.drawable.ic_heart, "Expenses") { expenses() },
+                tile(host, R.drawable.ic_sec_gauge, "Speedo") { host.showSpeedo() },
+                tile(host, R.drawable.ic_tab_trips, "Group") { host.showGroup() },
+                tile(host, R.drawable.ic_sec_route, "Memories") { host.showTab(MainActivity.Tab.PREVIOUS) },
+                tile(host, R.drawable.ic_globe, "AI") { host.toast("AI tips: check range, fuel and service in Garage before a long ride") },
             ),
             if (plan.isNotBlank()) host.ui.card(
                 host.ui.sectionLabel("PLANNED TRIP"),
@@ -466,6 +470,119 @@ class TalkScreen(host: MainActivity) : Screen(host) {
             host.ui.card(host.ui.text(
                 TTStore.list(host, "talk_history").takeLast(10).ifEmpty { listOf("No talk history yet.") }.joinToString("\n"),
                 14f, Palette.TEXT_SOFT)),
+        )
+    }
+}
+
+/** Rides home card: range, bars, ODO, mileage, petrol ₹/km, totals, last ride. */
+fun ttHomeCard(host: MainActivity): View {
+    val ui = host.ui
+    val state = com.th4rv4.zukinav.fuel.FuelStore.state(host)
+    val mileage = com.th4rv4.zukinav.fuel.FuelStore.mileage(host)
+    val odo = state.lastOdoKm ?: 0
+    val range = if (odo > 0) com.th4rv4.zukinav.fuel.FuelStore.range(host, odo) else null
+    val trips = com.th4rv4.zukinav.trips.TripStore.all(host)
+    val totalKm = trips.sumOf { it.distanceKm }
+    val last = trips.maxByOrNull { it.start }
+    val bars = state.gaugeBars
+    val petrol = mileage.costPerKm?.let { "Petrol ≈ ₹${String.format(java.util.Locale.US, "%.2f", it)}/km" } ?: "Petrol ₹/km after fills with amount"
+    return ui.vstack(12,
+        ui.card(
+            ui.sectionLabel("RANGE LEFT (EST.)"),
+            ui.text(if (range != null) "${range.km} km" else "Connect dash to read range", 34f, Palette.TEXT, Ui.Weight.BOLD),
+            ui.text("${bars?.toString() ?: "–"}/6 bars · ODO ${if (odo > 0) "%,d km".format(odo) else "—"}", 14f, Palette.MUTED),
+            ui.text("Mileage ${mileage.average?.let { String.format(java.util.Locale.US, "%.1f km/L", it) } ?: "—"} · $petrol", 14f, Palette.TEXT_SOFT),
+            ui.text("Drive export: ${host.prefs.backupStatus ?: if (host.prefs.backupFolder != null) "folder set, exports after every trip" else "pick Drive folder in Settings"}", 13f, Palette.MUTED),
+        ),
+        ui.button("● Start ride (GPS)", Ui.Btn.PRIMARY, 56) { host.showTab(MainActivity.Tab.LIVE) },
+        grid(host,
+            tile(host, R.drawable.ic_sec_message, "Talk") { host.showTalk() },
+            tile(host, R.drawable.ic_sec_phone, "SOS") { showSosTest(host) },
+            tile(host, R.drawable.ic_sec_route, "Plan") { host.showTab(MainActivity.Tab.EXPLORE) },
+            tile(host, R.drawable.ic_tab_bike, "Garage") { host.showTab(MainActivity.Tab.GARAGE) },
+        ),
+        ui.card(
+            ui.text("${String.format(java.util.Locale.US, "%,.0f", totalKm)} km total · ${trips.size} rides", 18f, Palette.TEXT, Ui.Weight.BOLD),
+            ui.text(last?.let { "Last ride ${String.format(java.util.Locale.US, "%.1f", it.distanceKm)} km · ${com.th4rv4.zukinav.trips.TripFormat.title(it)}" } ?: "No rides yet", 14f, Palette.MUTED),
+        ),
+        ui.listCard(
+            ui.navRow("Upload Backup / Import", "Settings") { host.showSettingsTab() },
+            ui.navRow("Export to Drive now", host.prefs.backupStatus ?: "") {
+                com.th4rv4.zukinav.backup.Backup.exportNow(host) { ok ->
+                    host.runOnUiThread { host.toast(if (ok) "Exported to Drive folder" else "Export queued — will retry") }
+                }
+            },
+            ui.navRow("Merge rides", "Previous") { host.showTab(MainActivity.Tab.PREVIOUS) },
+            ui.navRow("Add fuel", "Garage") { host.showFuel() },
+        ),
+    )
+}
+
+/** Group ride equivalents: 4-char join code, roster, midway stops, hazards, helmet voice. */
+class GroupScreen(host: MainActivity) : Screen(host) {
+    override val view: View = build()
+    private fun code(): String {
+        var c = TTStore.get(host, "group_code")
+        if (c.length != 4) { c = (1..4).map { "ABCDEFGHJKMNPQRSTUVWXYZ23456789".random() }.joinToString(""); TTStore.put(host, "group_code", c) }
+        return c
+    }
+    private fun addItem(key: String, title: String, hint: String) {
+        var v = ""
+        val form = host.ui.vstack(10, host.ui.input("", hint) { v = it }).apply { setPadding(host.ui.dp(20), host.ui.dp(8), host.ui.dp(20), 0) }
+        AlertDialog.Builder(host, host.dialogTheme).setTitle(title).setView(form)
+            .setPositiveButton("Add") { _, _ ->
+                if (v.isNotBlank()) { val l = TTStore.list(host, key); l += v; TTStore.putList(host, key, l); host.showGroup() }
+            }.setNegativeButton("Cancel", null).show()
+    }
+    private fun voiceCommand() {
+        try {
+            val i = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Say: talk, SOS, fuel, stop, hazard")
+            host.startActivity(i)
+        } catch (e: Exception) { host.toast("Voice commands need a speech app / helmet Bluetooth") }
+    }
+    private fun build(): View {
+        val roster = TTStore.list(host, "group_roster")
+        val stops = TTStore.list(host, "group_stops")
+        val hazards = TTStore.list(host, "group_hazards")
+        return host.page(
+            host.ui.title("Group Ride"),
+            host.ui.card(
+                host.ui.sectionLabel("JOIN CODE"),
+                host.ui.text(code(), 40f, Palette.TEXT, Ui.Weight.BOLD),
+                host.ui.text("Share this 4-character code. Live crew map needs riders online in Talk; no background GPS tracking here.", 13f, Palette.MUTED),
+                host.ui.button("Invite riders", Ui.Btn.PRIMARY, 50) {
+                    host.shareText("ThrottleTrail group ride", "Join my group ride. Code: ${code()}. Open ThrottleTrail → Group / Talk.")
+                },
+            ),
+            grid(host,
+                tile(host, R.drawable.ic_sec_message, "Talk") { host.showTalk() },
+                tile(host, R.drawable.ic_sec_phone, "SOS") { showSosTest(host) },
+                tile(host, R.drawable.ic_sec_gauge, "Helmet Voice") { voiceCommand() },
+                tile(host, R.drawable.ic_tab_dash, "Dash") { host.showTab(MainActivity.Tab.LIVE) },
+            ),
+            host.ui.sectionLabel("RIDERS"),
+            host.ui.listCard(
+                *(if (roster.isEmpty()) listOf(host.ui.navRow("No riders added yet", "Add") { addItem("group_roster", "Add rider", "Name · lead / tail") })
+                  else roster.map { r -> host.ui.navRow(r, "") { host.toast(r) } }).toTypedArray(),
+                host.ui.navRow("Add rider", "+") { addItem("group_roster", "Add rider", "Name · lead / tail") },
+            ),
+            host.ui.sectionLabel("MIDWAY STOPS (EDITABLE)"),
+            host.ui.listCard(
+                *(if (stops.isEmpty()) listOf(host.ui.navRow("No stops yet", "Add") { addItem("group_stops", "Add stop", "Place · fuel / food / rest") })
+                  else stops.map { s -> host.ui.navRow(s, "Maps") {
+                      host.openUrl("https://www.google.com/maps/search/" + Uri.encode(s)) } }).toTypedArray(),
+                host.ui.navRow("Add / edit stop", "+") { addItem("group_stops", "Add stop", "Place · fuel / food / rest") },
+                host.ui.navRow("Clear stops", "") { TTStore.putList(host, "group_stops", mutableListOf()); host.showGroup() },
+            ),
+            host.ui.sectionLabel("ROAD HAZARDS"),
+            host.ui.listCard(
+                *(if (hazards.isEmpty()) listOf(host.ui.navRow("No hazards reported", "Report") { addItem("group_hazards", "Report hazard", "Pothole / gravel / animal · place") })
+                  else hazards.map { h -> host.ui.navRow(h, "") { host.shareText("Road hazard", h) } }).toTypedArray(),
+                host.ui.navRow("Report hazard", "+") { addItem("group_hazards", "Report hazard", "Pothole / gravel / animal · place") },
+            ),
+            host.ui.text("Tail rider: keep Talk open and call out gaps. Solo and group SOS are test-only until you approve live alerts.", 13f, Palette.MUTED),
         )
     }
 }

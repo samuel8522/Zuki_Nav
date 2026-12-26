@@ -268,6 +268,9 @@ class TripRecorder {
             engineMax = d.engineTempC?.let { maxOf(it, a.engineMax ?: it) } ?: a.engineMax,
             engineSum = a.engineSum + (d.engineTempC ?: 0),
             engineCount = a.engineCount + if (d.engineTempC != null) 1 else 0,
+            // Where the key last went off is not the end once the bike moves on.
+            endLat = if (atRest) a.endLat else null,
+            endLng = if (atRest) a.endLng else null,
             restSince = if (atRest) a.restSince ?: now else null,
             restLat = if (atRest) (if (a.restSince != null) a.restLat else here?.first) else null,
             restLng = if (atRest) (if (a.restSince != null) a.restLng else here?.second) else null,
@@ -294,6 +297,21 @@ class TripRecorder {
 
     fun setEndPlace(lat: Double, lng: Double) {
         active = active?.copy(endLat = lat, endLng = lng)
+    }
+
+    /**
+     * When the current halt began, if it is getting long enough to become a stop
+     * and nobody knows where it is yet (no route recorded); otherwise null.
+     */
+    fun haltWithoutPlace(now: Long): Long? {
+        val a = active ?: return null
+        val rest = a.restSince ?: return null
+        return rest.takeIf { a.movedAt != null && a.restLat == null && now - rest >= ASK_PLACE_MS }
+    }
+
+    /** Where the halt that began at [since] is; ignored if the bike has moved on. */
+    fun setHaltPlace(since: Long, lat: Double, lng: Double) {
+        active = active?.let { if (it.restSince == since) it.copy(restLat = lat, restLng = lng) else it }
     }
 
     private fun addStop(a: Active, arrive: Long, depart: Long, lat: Double?, lng: Double?, warmUpSeconds: Long = 0): Active {
@@ -335,6 +353,9 @@ class TripRecorder {
 
         /** At 0 km/h with the key on at least this long is listed as a stop. */
         const val HALT_STOP_MS = 5 * 60_000L
+
+        /** Past most signals: worth asking the phone where this is, in case it becomes a stop. */
+        const val ASK_PLACE_MS = 2 * 60_000L
 
         /**
          * Engine Warm Up: idling at least this long before moving off, and

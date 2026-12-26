@@ -16,6 +16,7 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import com.th4rv4.zukinav.motion.RideMotion
 import com.th4rv4.zukinav.trips.Route
 import com.th4rv4.zukinav.trips.RoutePoint
 import com.th4rv4.zukinav.trips.Trip
@@ -42,16 +43,22 @@ object ShareImage {
     /** White on dark and transparent backgrounds, black on the light one. */
     const val LINE_WHITE = 2
 
-    /** The stat switches, in the order they appear on the image. Max Engine Temp starts off. */
+    /**
+     * The stat switches, in the order they appear on the image. Max Engine Temp
+     * starts off; the [Stat.motion] ones only show for rides with Lean & G-Force.
+     */
     val STATS = listOf(
         Stat("distance", "Distance", true),
         Stat("time", "Time", true),
         Stat("avg", "Avg Speed", true),
         Stat("top", "Top Speed", true),
         Stat("engine", "Max Engine Temp", false),
+        Stat("lean", "Max Lean", true, motion = true),
+        Stat("corner", "Lateral G", false, motion = true),
+        Stat("brake", "Hardest Braking", false, motion = true),
     )
 
-    data class Stat(val key: String, val label: String, val default: Boolean)
+    data class Stat(val key: String, val label: String, val default: Boolean, val motion: Boolean = false)
 
     data class Options(
         val background: Int,
@@ -62,16 +69,20 @@ object ShareImage {
     )
 
     /** The label and value of a stat for this trip, or null if the trip doesn't have it. */
-    fun value(t: Trip, key: String): String? = when (key) {
+    fun value(t: Trip, key: String, m: RideMotion? = null): String? = when (key) {
         "distance" -> TripFormat.distance(t.distanceKm)
         "time" -> TripFormat.shortDuration(t.ridingSeconds)
         "avg" -> t.averageKmh?.let { "${it.toInt()} km/h" }
         "top" -> "${t.topSpeedKmh} km/h"
         "engine" -> t.maxEngineC?.let { "$it °C" }
+        // The deeper side, e.g. 34° L.
+        "lean" -> m?.takeIf { it.maxLeanDeg > 0 }?.let { if (it.leftDeg >= it.rightDeg) "${it.leftDeg.toInt()}° L" else "${it.rightDeg.toInt()}° R" }
+        "corner" -> m?.takeIf { it.cornerG > 0 }?.let { String.format(Locale.US, "%.2f g", it.cornerG) }
+        "brake" -> m?.takeIf { it.brakes > 0 }?.let { String.format(Locale.US, "%.2f g", it.brakeG) }
         else -> null
     }
 
-    fun render(t: Trip, points: List<RoutePoint>, o: Options, scale: Float = 1f): Bitmap {
+    fun render(t: Trip, points: List<RoutePoint>, o: Options, scale: Float = 1f, motion: RideMotion? = null): Bitmap {
         val w = (WIDTH * scale).toInt()
         val h = (HEIGHT * scale).toInt()
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -89,7 +100,7 @@ object ShareImage {
 
         // Stats, two to a row, at the top.
         var top = 90f * u
-        val shown = if (o.showStats) STATS.filter { it.key in o.stats }.mapNotNull { s -> value(t, s.key)?.let { s.label to it } } else emptyList()
+        val shown = if (o.showStats) STATS.filter { it.key in o.stats }.mapNotNull { s -> value(t, s.key, motion)?.let { s.label to it } } else emptyList()
         if (shown.isNotEmpty()) {
             val cap = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 textAlign = Paint.Align.CENTER
@@ -190,11 +201,11 @@ object ShareImage {
     }
 
     /** Writes the PNG for sharing and returns its content:// address. */
-    fun forSharing(ctx: Context, bmp: Bitmap): Uri? = try {
+    fun forSharing(ctx: Context, bmp: Bitmap, name: String = FILE_NAME): Uri? = try {
         val dir = File(ctx.cacheDir, "share").apply { mkdirs() }
-        val f = File(dir, FILE_NAME)
+        val f = File(dir, name)
         f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        Uri.parse("content://${ShareFileProvider.authority(ctx)}/$FILE_NAME")
+        Uri.parse("content://${ShareFileProvider.authority(ctx)}/$name")
     } catch (e: Exception) {
         AppLog.d("Share", "Could not write the image: $e")
         null
@@ -209,6 +220,16 @@ object ShareImage {
         }
         ctx.startActivity(Intent.createChooser(send, "Share ride").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
         return true
+    }
+
+    /** Several images at once, each already written by [forSharing]. */
+    fun shareAll(ctx: Context, uris: List<Uri>) {
+        val send = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = "image/png"
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        ctx.startActivity(Intent.createChooser(send, "Share recap").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
     }
 
     /** Saves to Pictures/Zuki Nav in the Gallery. */

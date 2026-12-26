@@ -211,7 +211,17 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(K_TRIPS_ROUTE, false)
         set(v) = sp.edit().putBoolean(K_TRIPS_ROUTE, v).apply()
 
-    /** How the trip map colours the route: [ROUTE_SPEED], [ROUTE_ENGINE] or [ROUTE_PLAIN]. */
+    /** Lean & G-Force: measure lean, cornering and hard braking on each recorded trip, with or without its route. */
+    var motion: Boolean
+        get() = sp.getBoolean(K_MOTION, false)
+        set(v) = sp.edit().putBoolean(K_MOTION, v).apply()
+
+    /** Save the raw sensor and GPS readings of each measured ride in a separate file, for testing lean and g-force. */
+    var motionRaw: Boolean
+        get() = sp.getBoolean(K_MOTION_RAW, false)
+        set(v) = sp.edit().putBoolean(K_MOTION_RAW, v).apply()
+
+    /** How the trip map colours the route: [ROUTE_SPEED], [ROUTE_ENGINE], [ROUTE_MOTION] or [ROUTE_PLAIN]. */
     var routeColours: Int
         get() = sp.getInt(K_ROUTE_COLOURS, ROUTE_SPEED)
         set(v) = sp.edit().putInt(K_ROUTE_COLOURS, v).apply()
@@ -313,6 +323,16 @@ class Prefs(context: Context) {
     var recapDismissed: String?
         get() = sp.getString(K_RECAP_DISMISSED, null)
         set(v) = sp.edit().putString(K_RECAP_DISMISSED, v).apply()
+
+    /** The year whose recap card was closed on the Trips tab; 0 for none. */
+    var yearRecapDismissed: Int
+        get() = sp.getInt(K_YEAR_DISMISSED, 0)
+        set(v) = sp.edit().putInt(K_YEAR_DISMISSED, v).apply()
+
+    /** Year Recap's background, one of ShareImage.BG_...; dark to start with. */
+    var yearBackground: Int
+        get() = sp.getInt(K_YEAR_BG, 1)
+        set(v) = sp.edit().putInt(K_YEAR_BG, v).apply()
 
     /** Where the bike was parked: "lat;lng;time;place", or null. */
     var parkedSpot: String?
@@ -442,6 +462,8 @@ class Prefs(context: Context) {
         private const val K_ALERT_HOT = "alert_overheat_dash"
         private const val K_GREETING_SECS = "greeting_seconds"
         private const val K_TRIPS_ROUTE = "trips_route"
+        private const val K_MOTION = "motion"
+        const val K_MOTION_RAW = "motion_raw"
         private const val K_ROUTE_COLOURS = "route_colours"
         private const val K_SHARE_BG = "share_background"
         private const val K_REJECT = "reject_unknown"
@@ -459,6 +481,8 @@ class Prefs(context: Context) {
         private const val K_AUTO_REPLY = "auto_reply"
         private const val K_PARKED = "parked_spot"
         private const val K_RECAP_DISMISSED = "recap_dismissed"
+        private const val K_YEAR_DISMISSED = "year_recap_dismissed"
+        private const val K_YEAR_BG = "year_recap_background"
         private const val K_AUTO_REPLY_TEXT = "auto_reply_text"
         private const val K_AUTO_REPLY_CONTACTS = "auto_reply_contacts_only"
         private const val K_AUTO_REPLY_EVERY = "auto_reply_every_min"
@@ -469,6 +493,8 @@ class Prefs(context: Context) {
         const val ROUTE_SPEED = 0
         const val ROUTE_ENGINE = 1
         const val ROUTE_PLAIN = 2
+        /** Coloured by lean, with hard braking and launches marked: rides with Lean & G-Force only. */
+        const val ROUTE_MOTION = 3
         private const val K_MAINT_EARLY = "maint_early_km"
         private const val K_ALERT_WARM_SECS = "alert_warmed_up_seconds"
         private const val K_ALERT_HOT_SECS = "alert_overheat_seconds"

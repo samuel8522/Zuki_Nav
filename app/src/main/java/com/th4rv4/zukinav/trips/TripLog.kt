@@ -3,8 +3,11 @@ package com.th4rv4.zukinav.trips
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import com.th4rv4.zukinav.motion.MotionRecorder
+import com.th4rv4.zukinav.motion.MotionStore
 import com.th4rv4.zukinav.nav.RouteWatch
 import com.th4rv4.zukinav.protocol.BikeData
+import com.th4rv4.zukinav.thermal.RideTemps
 import com.th4rv4.zukinav.util.AppLog
 import com.th4rv4.zukinav.util.Clock
 import com.th4rv4.zukinav.util.Places
@@ -52,8 +55,10 @@ object TripLog {
         dashLost = false
         changed()
         val id = recorder.active?.start ?: return
-        AppLog.d("Trips", "Bike off")
-        RouteRecorder.update(ctx, id, null, keyOn = false, routeOpen = RouteWatch.isOpen(ctx))
+        AppLog.d("Trips", "Bike off · Zuki Nav ${AppLog.version}")
+        if (RouteRecorder.recordingId != null) RouteRecorder.update(ctx, id, null, keyOn = false, routeOpen = RouteWatch.isOpen(ctx))
+        MotionRecorder.pause()
+        RideTemps.flush(ctx)
     }
 
     /** The dash dropped out while riding: keep the ride and its route going on GPS. */
@@ -64,6 +69,7 @@ object TripLog {
         bikeOff = false
         val id = recorder.active?.start
         if (id != null && Prefs(ctx).recordRoute) RouteRecorder.update(ctx, id, null, keyOn = true, routeOpen = RouteWatch.isOpen(ctx))
+        if (id != null && Prefs(ctx).motion) MotionRecorder.start(ctx, id)
         changed()
     }
 
@@ -98,18 +104,33 @@ object TripLog {
         val maxStep = (TripRecorder.MAX_STEP_MS * maxOf(1.0, Clock.speed / 5)).toLong()
         recorder.onReading(d, now, routeOpen, here, gapWasRiding, maxStep)?.let { save(ctx, it) }
         if (recorder.justStarted) {
-            AppLog.d("Trips", "Ride started at ODO ${d.odoKm}")
+            AppLog.d("Trips", "Ride started at ODO ${d.odoKm} · Zuki Nav ${AppLog.version}")
             if (prefs.tripPlaces) Places.locate(ctx) { lat, lng -> main.post { recorder.setStartPlace(lat, lng); persist(ctx) } }
         } else if ((recorder.active?.stops?.size ?: 0) > stopsBefore) {
             val s = recorder.active!!.stops.last()
             AppLog.d("Trips", "Stop of ${s.seconds / 60} min added to the ride")
         }
+        if (prefs.tripPlaces) askHaltPlace(ctx, now)
         // Also picks the route back up after the app was restarted mid-ride.
         val id = recorder.active?.start
+        if (id != null) d.engineTempC?.let { RideTemps.onReading(ctx, id, it, now) }
         if (prefs.recordRoute && id != null) RouteRecorder.update(ctx, id, d.speedKmh, keyOn = true, routeOpen = routeOpen)
         else if (!prefs.recordRoute && RouteRecorder.recordingId != null) RouteRecorder.stop()
+        // Lean and g-force use GPS of their own, so they work with or without a recorded route.
+        if (prefs.motion && id != null) MotionRecorder.start(ctx, id)
+        else if (MotionRecorder.recordingId != null) MotionRecorder.stop()
         persist(ctx)
         if (wasOff || recorder.justStarted) changed()
+    }
+
+    private var haltAskedAt = 0L
+
+    /** A long halt with no route recorded: asks the phone where it is, at most once a minute until it knows. */
+    private fun askHaltPlace(ctx: Context, now: Long) {
+        val since = recorder.haltWithoutPlace(now) ?: return
+        if (now - haltAskedAt in 0 until 60_000L) return
+        haltAskedAt = now
+        Places.locate(ctx) { lat, lng -> main.post { recorder.setHaltPlace(since, lat, lng); persist(ctx) } }
     }
 
     /**
@@ -172,7 +193,7 @@ object TripLog {
     fun undoEnd(ctx: Context, e: Ended) {
         restore(ctx)
         if (recorder.active != null) return
-        TripStore.delete(ctx.applicationContext, e.trip.id)
+        TripStore.reopen(ctx.applicationContext, e.trip.id)
         recorder.active = e.active
         AppLog.d("Trips", "End Ride undone")
         persist(ctx)
@@ -214,13 +235,17 @@ object TripLog {
     private fun save(ctx: Context, trip: Trip): Boolean {
         val prefs = Prefs(ctx)
         if (RouteRecorder.recordingId == trip.id) RouteRecorder.stop()
+        if (MotionRecorder.recordingId == trip.id) MotionRecorder.stop()
+        RideTemps.flush(ctx)
         val minKm = if (prefs.skipShortTrips) SHORT_RIDE_KM else 0.1
         if (trip.distanceKm < minKm) {
             AppLog.d("Trips", "Ride of ${trip.distanceKm} km not saved (too short)")
             RouteStore.delete(ctx, trip.id)
+            MotionStore.delete(ctx, trip.id)
+            RideTemps.delete(ctx, trip.id)
             return false
         }
-        AppLog.d("Trips", "Ride saved: ${trip.distanceKm} km, top ${trip.topSpeedKmh} km/h")
+        AppLog.d("Trips", "Ride saved: ${trip.distanceKm} km, top ${trip.topSpeedKmh} km/h · Zuki Nav ${AppLog.version}")
         val app = ctx.applicationContext
         TripStore.add(app, trip)
         com.th4rv4.zukinav.backup.Backup.afterTrip(app)

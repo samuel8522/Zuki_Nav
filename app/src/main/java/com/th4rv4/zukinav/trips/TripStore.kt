@@ -3,6 +3,10 @@ package com.th4rv4.zukinav.trips
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import com.th4rv4.zukinav.motion.MotionRecorder
+import com.th4rv4.zukinav.motion.MotionRawStore
+import com.th4rv4.zukinav.motion.MotionStore
+import com.th4rv4.zukinav.thermal.RideTemps
 import com.th4rv4.zukinav.util.AppLog
 import org.json.JSONArray
 import org.json.JSONObject
@@ -12,7 +16,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 /** Saved trips, kept in a JSON file in the app's private storage. */
 object TripStore {
 
-    /** Unsaved (not starred) trips beyond this many are dropped, oldest first. */
+    /** Trips beyond this many are dropped, oldest first, unless they're starred or from this year (see [YearRecap.keepSince]). */
     private const val MAX_RECENT = 300
 
     private val lock = Any()
@@ -30,9 +34,16 @@ object TripStore {
         list.removeAll { it.id == trip.id }
         list.add(0, trip)
         list.sortByDescending { it.start }
+        // Raw readings are large, so they still stop at the newest rides.
+        val newest = list.take(MAX_RECENT).map { it.id }.toSet()
+        val yearStart = YearRecap.keepSince(java.time.LocalDate.now())
+            .atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
         var recent = 0
-        list.removeAll { !it.starred && ++recent > MAX_RECENT }
+        list.removeAll { !it.starred && ++recent > MAX_RECENT && it.start < yearStart }
         RouteStore.prune(ctx, list.map { it.id }.toSet(), RouteRecorder.recordingId)
+        RideTemps.prune(ctx, list.map { it.id }.toSet())
+        MotionStore.prune(ctx, list.map { it.id }.toSet(), MotionRecorder.recordingId)
+        MotionRawStore.prune(ctx, newest, MotionRecorder.recordingId)
     }
 
     fun update(ctx: Context, trip: Trip) = change(ctx) { list ->
@@ -51,14 +62,26 @@ object TripStore {
             list.add(m)
             list.sortByDescending { it.start }
             RouteStore.join(ctx, a.id, b.id)
+            RideTemps.join(ctx, a.id, b.id)
+            MotionStore.join(ctx, a.id, b.id)
+            MotionRawStore.join(ctx, a.id, b.id)
             merged = m
         }
         return merged
     }
 
+    /**
+     * Takes a saved ride back off the list because it goes on after all (Undo for End
+     * Ride). Its route, temperatures and motion readings stay, and carry on from there.
+     */
+    fun reopen(ctx: Context, id: Long) = change(ctx) { list -> list.removeAll { it.id == id } }
+
     fun delete(ctx: Context, id: Long) = change(ctx) { list ->
         list.removeAll { it.id == id }
         RouteStore.delete(ctx, id)
+        RideTemps.delete(ctx, id)
+        MotionStore.delete(ctx, id)
+        MotionRawStore.delete(ctx, id)
     }
 
     private fun change(ctx: Context, block: (MutableList<Trip>) -> Unit) {

@@ -99,4 +99,43 @@ class TripRecorderTest {
         assertNull(trip.maxEngineC)
         assertNull(trip.avgEngineC)
     }
+
+    @Test fun anEarlierStopIsNotTheEndOfTheRide() {
+        val t = TripRecorder()
+        t.onReading(r(40, 100, 1.0), 0)
+        t.onReading(r(0, 100, 1.5), 5_000)
+        // Key off for 4 minutes for fuel, with location on.
+        t.setEndPlace(32.1, 76.3)
+        t.onReading(r(0, 100, 1.5), 245_000)
+        t.onReading(r(40, 101, 2.0), 250_000)
+        // Location off from here: where the ride ends isn't known.
+        t.onReading(r(0, 102, 3.0), 255_000)
+        val trip = t.finish()!!
+        assertEquals(32.1, trip.stopList.single().lat!!, 0.0001)
+        assertNull(trip.endLat)
+        assertNull(trip.endLng)
+    }
+
+    @Test fun aLongHaltGetsItsPlaceWithoutARoute() {
+        val t = TripRecorder()
+        t.onReading(r(0, 100, 1.0), 0)
+        // Not moved yet: not a stop, so nothing to ask.
+        assertNull(t.haltWithoutPlace(200_000))
+        t.onReading(r(40, 100, 1.0), 205_000)
+        assertNull(t.haltWithoutPlace(205_000))
+        var now = 210_000L
+        t.onReading(r(0, 100, 1.5), now)
+        // A signal: not worth asking.
+        assertNull(t.haltWithoutPlace(now + 60_000))
+        assertEquals(210_000L, t.haltWithoutPlace(now + 120_000))
+        t.setHaltPlace(210_000, 32.1, 76.3)
+        assertNull(t.haltWithoutPlace(now + 125_000))
+        repeat(72) { now += 5_000; t.onReading(r(0, 100, 1.5), now) }
+        t.onReading(r(40, 100, 1.5), now + 5_000)
+        // An answer that comes too late is not put on the next halt.
+        t.onReading(r(0, 100, 1.6), now + 10_000)
+        t.setHaltPlace(210_000, 1.0, 1.0)
+        assertNull(t.active!!.restLat)
+        assertEquals(32.1, t.finish()!!.stopList.single().lat!!, 0.0001)
+    }
 }

@@ -19,10 +19,10 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
-import android.text.format.DateFormat
 import com.th4rv4.zukinav.R
 import com.th4rv4.zukinav.alerts.Alert
 import com.th4rv4.zukinav.alerts.ParkedAlerts
+import com.th4rv4.zukinav.alerts.forLog
 import com.th4rv4.zukinav.ble.ClusterLink
 import com.th4rv4.zukinav.fuel.FuelStore
 import com.th4rv4.zukinav.fuel.Refill
@@ -83,6 +83,8 @@ class DashService : Service(), ClusterLink.Listener {
     private var retries = 0
     /** When the bike was last lost (or the search began); 0 while connected. */
     private var lostAt = 0L
+    /** The dash answered at least once since this run of the link started. */
+    private var everReady = false
     /** In battery-saving mode, alternate a quick direct try with a quiet wait. */
     private var directTurn = true
     private var slowLogged = false
@@ -245,11 +247,22 @@ class DashService : Service(), ClusterLink.Listener {
         // can take minutes to notice the bike).
         // ...except while a dash lost mid-ride may come back any moment.
         val slow = isSaving() && !TripLog.dashLost && !DropWatch.watching
+        if (TripLog.dashLost) keepAwake()   // still riding, only the dash dropped out
         // Wake On Ignition: Android watches for the bike, so stop until it does.
         // ...but not while a Maps route is open: the notification shows the way left.
         if (slow && prefs.autoConnect && Wake.isSetUp(this) && !RouteWatch.isOpen(this)) {
             AppLog.d("Dash", "No bike for ${FAST_WINDOW_MS / 60_000} min, sleeping until Android sees it again")
             link.disconnect()
+            // Woken by Android but the bike never answered: a few in a row means
+            // Android keeps seeing a bike that isn't there, so don't reset its watch
+            // (that would wake the app again straight away).
+            if (Wake.wokeByAndroid && !everReady) Wake.emptyWakes++ else Wake.emptyWakes = 0
+            Wake.wokeByAndroid = false
+            if (Wake.emptyWakes >= EMPTY_WAKES_MAX) {
+                AppLog.d("Wake", "Woken ${Wake.emptyWakes} times in a row with no bike, leaving Android's watch as it is")
+            } else {
+                Wake.rearm(this)
+            }
             stopSelf()
             return
         }
@@ -291,6 +304,28 @@ class DashService : Service(), ClusterLink.Listener {
         main.postDelayed(connectTimeout, if (background) SLOW_WAIT_MS else CONNECT_TIMEOUT_MS)
     }
 
+    private val reconnect = Runnable { connectIfNeeded() }
+
+    /**
+     * Android sees the bike while the app is between tries: connect now. The
+     * wait for the next try stands still while the phone sleeps, so it could
+     * be a minute away.
+     */
+    fun onBikeSeen() {
+        main.post {
+            if (link.state != ClusterLink.State.DISCONNECTED || instance == null) {
+                AppLog.d("Wake", "Bike seen, the dash link is already running")
+                return@post
+            }
+            AppLog.d("Wake", "Bike seen, connecting now")
+            // The bike is here, so this is no time to give up and sleep.
+            if (isSaving()) lostAt = System.currentTimeMillis()
+            retries = 0
+            main.removeCallbacks(reconnect)
+            connectIfNeeded()
+        }
+    }
+
     /** Zuki Sim is looking for the simulated dash (see [SimHooks.findDash]). */
     private var simSearching = false
 
@@ -304,6 +339,7 @@ class DashService : Service(), ClusterLink.Listener {
                 ClusterLink.State.READY -> {
                     main.removeCallbacks(connectTimeout)
                     onBike = true
+                    keepAwake()
                     // After the welcome and greeting have had their turn.
                     main.removeCallbacks(showOwed)
                     main.postDelayed(showOwed, OWED_DELAY_MS)
@@ -311,10 +347,13 @@ class DashService : Service(), ClusterLink.Listener {
                     main.removeCallbacks(lostGiveUp)
                     if (TripLog.dashLost) AppLog.d("Dash", "Dash is back, the ride carries on")
                     lastReadingAt = SystemClock.elapsedRealtime()
+                    lastHeardAt = lastReadingAt
+                    unreadLogged = false
                     main.removeCallbacks(silentCheck)
                     main.postDelayed(silentCheck, SILENT_CHECK_MS)
                     retries = 0
                     lostAt = 0
+                    everReady = true
                     slowLogged = false
                     deepLogged = false
                     directTurn = true
@@ -354,7 +393,8 @@ class DashService : Service(), ClusterLink.Listener {
                         }
                         retries++
                         if (!isSaving()) AppLog.d("Dash", "Reconnecting in ${delay / 1000} s")
-                        main.postDelayed({ connectIfNeeded() }, delay)
+                        main.removeCallbacks(reconnect)
+                        main.postDelayed(reconnect, delay)
                     }
                 }
                 ClusterLink.State.CONNECTING -> Unit
@@ -370,12 +410,24 @@ class DashService : Service(), ClusterLink.Listener {
     /** The dash was connected and hasn't been judged switched off since. */
     private var onBike = false
 
+    /** Holds while the dash is heard, until the bike is judged off. */
+    private val stayAwake by lazy { StayAwake(applicationContext) }
+
+    /**
+     * Only for what measures all the time: Record Route or Lean & G-Force. The
+     * rest wakes the phone as the dash speaks. Turned off mid-ride, the phone may sleep from the next reading.
+     */
+    private fun keepAwake() {
+        if (prefs.recordTrips && (prefs.recordRoute || prefs.motion)) stayAwake.hold() else stayAwake.release()
+    }
+
     /**
      * The bike is off: anything held from a dropout now counts as from a
      * parked bike, and where the parked choice is Never stays on the phone.
      */
     private fun bikeOffForAlerts() {
         onBike = false
+        stayAwake.release()
         owedMissed?.riding = false
         owedMessage?.riding = false
         if (owedMissed != null && prefs.parkedCalls == ParkedAlerts.NEVER) {
@@ -435,6 +487,14 @@ class DashService : Service(), ClusterLink.Listener {
     /** When the last reading came from the dash; it sends one every 5 s. */
     private var lastReadingAt = 0L
 
+    /**
+     * When the dash last sent anything at all, understood or not. A dash whose
+     * readings this app can't read yet is still alive, and mustn't be
+     * dropped for being quiet.
+     */
+    @Volatile private var lastHeardAt = 0L
+    @Volatile private var unreadLogged = false
+
     /** Where the last drop happened, for the parked spot if the dash never comes back. */
     private var dropLat: Double? = null
     private var dropLng: Double? = null
@@ -446,7 +506,7 @@ class DashService : Service(), ClusterLink.Listener {
     private val silentCheck = object : Runnable {
         override fun run() {
             if (link.state != ClusterLink.State.READY) return
-            val quiet = SystemClock.elapsedRealtime() - lastReadingAt
+            val quiet = SystemClock.elapsedRealtime() - maxOf(lastReadingAt, lastHeardAt)
             if (quiet >= SILENT_MS) {
                 AppLog.d("Dash", "Dash silent for ${quiet / 1000} s, reconnecting")
                 link.disconnect()
@@ -501,14 +561,26 @@ class DashService : Service(), ClusterLink.Listener {
             SimHooks.onSimFrame?.invoke(value)
             return
         }
-        val data = BikeData.parse(value) ?: return
+        lastHeardAt = SystemClock.elapsedRealtime()
+        keepAwake()
+        val data = BikeData.parse(value)
+        if (data == null) {
+            // Alive but not a reading this app reads (another model's layout, say): say so once, don't drop the link.
+            if (!unreadLogged) {
+                unreadLogged = true
+                AppLog.d("Dash", "The dash is talking, but this frame isn't a reading the app can read (see the line above)")
+            }
+            return
+        }
         main.post { onBikeData(data) }
     }
 
     private fun onBikeData(data: BikeData) {
         // Link health runs on real time, not ride time (which Zuki Sim can skip ahead).
         lastReadingAt = SystemClock.elapsedRealtime()
+        com.th4rv4.zukinav.motion.MotionRecorder.onDash(data.speedKmh)
         TripLog.onReading(this, data)
+        com.th4rv4.zukinav.trips.Parking.onSpeed(this, data.speedKmh)
         data.fuelBars?.let { bars -> FuelStore.onReading(this, data.odoKm, bars)?.let { askAboutRefill(it) } }
         if (data.odoKm > 0) MaintNotifier.show(this, MaintStore.onOdo(this, data.odoKm))
         data.engineTempC?.let { c ->
@@ -602,7 +674,8 @@ class DashService : Service(), ClusterLink.Listener {
         if (helloLeft > 0) {
             val first = name != null && prefs.isFirstPairing(name)
             val hello = SuzukiFrames.hello(prefs.riderName, first, mode)
-            if (helloLeft == 4) AppLog.d("Dash", "-> ${SuzukiFrames.hex(hello)} (hello, ${model.displayName})")
+            // The hello carries the rider's name, so its bytes aren't logged.
+            if (helloLeft == 4) AppLog.d("Dash", "-> hello (${model.displayName}, ${hello.size} bytes)")
             link.send(hello)
             helloLeft--
             if (helloLeft == 0) {
@@ -850,11 +923,12 @@ class DashService : Service(), ClusterLink.Listener {
             // ended. Closing the call first, the way an answered call does,
             // takes it down straight away.
             val close = SuzukiFrames.call(alert.caller, ringing = false, whatsapp = alert.whatsapp, mode = mode)
-            AppLog.d("Dash", "-> ${SuzukiFrames.hex(close)} (call ended)")
+            AppLog.d("Dash", "-> call ended")
             repeat(3) { i -> main.postDelayed({ link.send(close) }, i * 200L) }
             after = 600L
         }
-        AppLog.d("Dash", "-> ${SuzukiFrames.hex(frame)} (alert)")
+        // The frame carries the caller's or sender's name: log only what it is.
+        AppLog.d("Dash", "-> ${alert.forLog()}")
         repeat(3) { i -> main.postDelayed({ link.send(frame) }, after + i * 200L) }
     }
 
@@ -862,7 +936,7 @@ class DashService : Service(), ClusterLink.Listener {
         SuzukiFrames.navigation(
             iconId = model.adjustIcon((nav.icon ?: ClusterIcon.STRAIGHT).id),
             toTurn = nav.metersToTurn?.let { DashDistance.fromMeters(it, roundDownTo10 = true) } ?: DashDistance.ZERO,
-            eta = SuzukiFrames.etaField(nav.eta, DateFormat.is24HourFormat(this)),
+            eta = SuzukiFrames.etaField(nav.eta),
             remaining = nav.remainingMeters?.let { DashDistance.fromMeters(it) } ?: DashDistance.ZERO,
             status = nav.status,
             mode = model.checksum,
@@ -874,7 +948,7 @@ class DashService : Service(), ClusterLink.Listener {
         SuzukiFrames.navigation(
             iconId = iconId,
             toTurn = DashDistance.fromMeters(350.0, roundDownTo10 = true),
-            eta = SuzukiFrames.etaField(LocalTime.now().plusMinutes(12), DateFormat.is24HourFormat(this)),
+            eta = SuzukiFrames.etaField(LocalTime.now().plusMinutes(12)),
             remaining = DashDistance.fromMeters(12_300.0),
             mode = model.checksum,
             etaLeadingSpace = model.etaLeadingSpace,
@@ -1025,6 +1099,8 @@ class DashService : Service(), ClusterLink.Listener {
         private const val SILENT_CHECK_MS = 5_000L
         /** Fast reconnect attempts for this long after losing the bike. */
         private const val FAST_WINDOW_MS = 5 * 60_000L
+        /** Empty wakes in a row before the app stops resetting Android's watch on sleep. */
+        private const val EMPTY_WAKES_MAX = 3
         /** Then a quiet background wait of this long between quick direct tries. */
         private const val SLOW_WAIT_MS = 2 * 60_000L
         /** After this long parked, no more quick direct tries. */
@@ -1069,6 +1145,10 @@ class DashService : Service(), ClusterLink.Listener {
         val linkState: ClusterLink.State
             get() = instance?.link?.state ?: ClusterLink.State.DISCONNECTED
 
+        /** The dash is connected, or dropped out mid-ride and hasn't been judged off. */
+        val onBikeNow: Boolean
+            get() = instance?.let { it.link.state == ClusterLink.State.READY || it.onBike } ?: false
+
         /** Live readings from the dash, or null when not connected or none yet. */
         val liveBike: BikeData?
             get() = instance?.bike
@@ -1077,11 +1157,16 @@ class DashService : Service(), ClusterLink.Listener {
             Build.VERSION.SDK_INT < 31 ||
                 ctx.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
 
+        /** The rider pressed Stop; opening the app then leaves the link off. */
+        @Volatile var stoppedByRider = false
+
         fun start(ctx: Context) {
+            stoppedByRider = false
             ctx.startForegroundService(Intent(ctx, DashService::class.java))
         }
 
         fun stop(ctx: Context) {
+            stoppedByRider = true
             ctx.startService(Intent(ctx, DashService::class.java).setAction(ACTION_STOP))
         }
 
@@ -1191,7 +1276,7 @@ class DashService : Service(), ClusterLink.Listener {
                     SuzukiFrames.navigation(
                         iconId = iconId,
                         toTurn = DashDistance.fromMeters(350.0, roundDownTo10 = true),
-                        eta = SuzukiFrames.etaField(LocalTime.now().plusMinutes(12), DateFormat.is24HourFormat(s)),
+                        eta = SuzukiFrames.etaField(LocalTime.now().plusMinutes(12)),
                         remaining = DashDistance.fromMeters(12_300.0),
                         status = status,
                         mode = m.checksum,

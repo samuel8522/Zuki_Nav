@@ -18,6 +18,9 @@ object Parking {
     /** A route point this recent is where the bike stopped. */
     private const val FRESH_MS = 3 * 60_000L
 
+    /** Faster than pushing the bike around where it's parked. */
+    private const val RIDING_KMH = 10
+
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     private val main = Handler(Looper.getMainLooper())
 
@@ -46,11 +49,21 @@ object Parking {
         }
     }
 
+    /**
+     * The bike is being ridden: the last spot is no longer where it is. Cleared
+     * now, so parking with location off shows no spot rather than the old one.
+     */
+    fun onSpeed(ctx: Context, kmh: Int) {
+        if (kmh < RIDING_KMH) return
+        val prefs = Prefs(ctx)
+        if (prefs.parkedSpot != null) prefs.parkedSpot = null
+    }
+
     private fun store(ctx: Context, lat: Double, lng: Double, at: Long) {
         Thread {
             val place = Places.name(ctx, lat, lng)
             Prefs(ctx).parkedSpot = encode(Parked(lat, lng, at, place))
-            AppLog.d("Parking", "Parked spot saved" + (place?.let { " near $it" } ?: ""))
+            AppLog.d("Parking", "Parked spot saved" + if (place != null) ", with its place name" else "")
             main.post { listeners.forEach { it() } }
         }.start()
     }

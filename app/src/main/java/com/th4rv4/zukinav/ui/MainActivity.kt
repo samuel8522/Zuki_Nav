@@ -23,6 +23,7 @@ import com.th4rv4.zukinav.R
 import com.th4rv4.zukinav.nav.MapsIconTemplates
 import com.th4rv4.zukinav.nav.MapsNavListener
 import com.th4rv4.zukinav.service.DashService
+import com.th4rv4.zukinav.service.Wake
 import com.th4rv4.zukinav.update.Updater
 import com.th4rv4.zukinav.util.AppLog
 import com.th4rv4.zukinav.util.Places
@@ -53,9 +54,9 @@ class MainActivity : Activity() {
 
     enum class Tab(val label: String, val icon: Int) {
         RIDES("Rides", R.drawable.ic_tab_trips),
-        EXPLORE("Explore", R.drawable.ic_globe),
+        PREVIOUS("Previous", R.drawable.ic_sec_route),
         LIVE("Live", R.drawable.ic_tab_ride),
-        SPEEDO("Speedo", R.drawable.ic_sec_gauge),
+        EXPLORE("Explore", R.drawable.ic_globe),
         GARAGE("Garage", R.drawable.ic_tab_bike),
     }
 
@@ -89,6 +90,9 @@ class MainActivity : Activity() {
         val filter = android.content.IntentFilter(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(bluetoothReceiver, filter, RECEIVER_NOT_EXPORTED)
         else registerReceiver(bluetoothReceiver, filter)
+        val location = android.content.IntentFilter(android.location.LocationManager.PROVIDERS_CHANGED_ACTION)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(locationReceiver, location, RECEIVER_NOT_EXPORTED)
+        else registerReceiver(locationReceiver, location)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -151,7 +155,7 @@ class MainActivity : Activity() {
     }
 
     @Suppress("DEPRECATION")
-    private fun styleSystemBars(light: Boolean) {
+    fun styleSystemBars(light: Boolean, window: android.view.Window = this.window) {
         window.decorView.setBackgroundColor(Palette.BG)
         window.statusBarColor = Palette.BG
         window.navigationBarColor = Palette.BG
@@ -168,7 +172,9 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         try { unregisterReceiver(bluetoothReceiver) } catch (_: Exception) {}
+        try { unregisterReceiver(locationReceiver) } catch (_: Exception) {}
         bluetoothSheet?.dismiss()
+        locationSheet?.dismiss()
         Updater.removeListener(launchCheckListener)
         super.onDestroy()
     }
@@ -214,6 +220,20 @@ class MainActivity : Activity() {
         resumed = true
         current?.onShow()
         checkBluetooth()
+        checkLocation()
+        wakeIfAsleep()
+    }
+
+    /**
+     * Opening the app while the dash link is asleep (Wake On Ignition waiting
+     * for Android) starts it, in case Android missed the key going on.
+     */
+    private fun wakeIfAsleep() {
+        if (DashService.instance != null || DashService.stoppedByRider) return
+        if (!prefs.autoConnect || prefs.clusterAddress == null || !hasBlePermissions()) return
+        if (!Wake.isSetUp(this)) return
+        AppLog.d("Wake", "App opened while asleep, looking for the bike")
+        DashService.start(this)
     }
 
     override fun onPause() {
@@ -255,28 +275,82 @@ class MainActivity : Activity() {
     private fun checkBluetooth() {
         if (bluetoothOn()) { bluetoothSheet?.dismiss(); return }
         if (bluetoothSnoozed || bluetoothSheet != null || isFinishing) return
-        val icon = ui.iconTile(R.drawable.ic_bluetooth, 60, 30, Palette.ACCENT_SOFT, Palette.ACCENT_BG, 30)
+        bluetoothSheet = offSheet(
+            R.drawable.ic_bluetooth, "Bluetooth Is Off",
+            "Zuki Nav needs Bluetooth to talk to your dash. This closes by itself once it's on.",
+            "Turn On Bluetooth", { turnOnBluetooth() }, { bluetoothSnoozed = true },
+        ).apply { setOnDismissListener { bluetoothSheet = null; if (resumed) checkLocation() } }
+    }
+
+    /** The popup for something switched off that the app needs: what, why, a button to turn it on, and Not Now. */
+    private fun offSheet(icon: Int, title: String, body: String, button: String, turnOn: () -> Unit, notNow: () -> Unit): android.app.Dialog {
         val iconRow = LinearLayout(this).apply {
             gravity = Gravity.CENTER
-            addView(icon, LinearLayout.LayoutParams(ui.dp(60), ui.dp(60)))
+            addView(ui.iconTile(icon, 60, 30, Palette.ACCENT_SOFT, Palette.ACCENT_BG, 30), LinearLayout.LayoutParams(ui.dp(60), ui.dp(60)))
         }
         lateinit var sheet: android.app.Dialog
         sheet = ui.sheet(
             iconRow,
             ui.vstack(
                 4,
-                ui.text("Bluetooth Is Off", 18f, Palette.TEXT, Ui.Weight.BOLD).apply { gravity = Gravity.CENTER },
-                ui.text("Zuki Nav needs Bluetooth to talk to your dash. This closes by itself once it's on.", 13f, Palette.MUTED)
-                    .apply { gravity = Gravity.CENTER },
+                ui.text(title, 18f, Palette.TEXT, Ui.Weight.BOLD).apply { gravity = Gravity.CENTER },
+                ui.text(body, 13f, Palette.MUTED).apply { gravity = Gravity.CENTER },
             ),
-            ui.button("Turn On Bluetooth", Ui.Btn.PRIMARY, 50) { turnOnBluetooth() },
+            ui.button(button, Ui.Btn.PRIMARY, 50) { turnOn() },
             ui.button("Not Now", Ui.Btn.SECONDARY, 48) {
-                bluetoothSnoozed = true
+                notNow()
                 sheet.dismiss()
             },
         )
-        sheet.setOnDismissListener { bluetoothSheet = null }
-        bluetoothSheet = sheet
+        return sheet
+    }
+
+    // ---- location off popup -------------------------------------------------
+
+    private var locationSheet: android.app.Dialog? = null
+
+    /** "Not Now" hides the popup until location is next switched off, or Lean & G-Force is turned on. */
+    private var locationSnoozed = false
+
+    /** Location was switched on or off, from Quick Settings too. */
+    private val locationReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context, intent: Intent) {
+            if (gpsOn()) locationSnoozed = false
+            if (resumed) checkLocation()
+        }
+    }
+
+    private fun gpsOn(): Boolean = try {
+        getSystemService(android.location.LocationManager::class.java)
+            ?.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) ?: true
+    } catch (_: Exception) {
+        true
+    }
+
+    /**
+     * Asks to turn location on while it is off and Lean & G-Force is on, which measures
+     * nothing without it; closes on its own once it is on. Bluetooth asks first.
+     * [again] asks even after Not Now.
+     */
+    fun checkLocation(again: Boolean = false) {
+        val wanted = prefs.motion && prefs.recordTrips && com.th4rv4.zukinav.util.Places.hasForeground(this)
+        if (!wanted || gpsOn()) { locationSheet?.dismiss(); return }
+        if (again) locationSnoozed = false
+        if (locationSnoozed || locationSheet != null || bluetoothSheet != null || isFinishing) return
+        locationSheet = offSheet(
+            R.drawable.ic_location, "Location Is Off",
+            "Lean & G-Force needs location to measure your ride. This closes by itself once it's on.",
+            "Turn On Location", { openLocationSettings() }, { locationSnoozed = true },
+        ).apply { setOnDismissListener { locationSheet = null } }
+    }
+
+    /** Android has no prompt of its own for this without Google's services, so its Location page opens. */
+    private fun openLocationSettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+        } catch (e: Exception) {
+            toast("Turn location on from Quick Settings")
+        }
     }
 
     /** Android's own "turn on Bluetooth?" prompt, or Bluetooth settings where that is not allowed. */
@@ -300,10 +374,10 @@ class MainActivity : Activity() {
 
     @Deprecated("Back from Setup returns to the tabs")
     override fun onBackPressed() {
-        if (current is TripDetailScreen) showTab(Tab.RIDES)
+        if (current is TripDetailScreen) backFromTrip()
         else if (current is StopsScreen) showTrip((current as StopsScreen).tripId)
         else if (current is DashTestScreen) showSettingsPage(SettingsScreen.PAGE_TROUBLESHOOTING)
-        else if (current is TalkScreen) showTab(Tab.EXPLORE)
+        else if (current is TalkScreen || current is SpeedoScreen || current is GroupScreen) showTab(Tab.EXPLORE)
         else if (current is AboutScreen || current is SettingsPage || current is SetupScreen) showTab(Tab.EXPLORE) else {
             @Suppress("DEPRECATION")
             super.onBackPressed()
@@ -402,14 +476,15 @@ class MainActivity : Activity() {
         }
         swapTo(
             when (tab) {
-                Tab.RIDES -> screen("trips") { TripsScreen(this) }
-                Tab.EXPLORE -> screen("explore") { ExploreScreen(this) }
+                Tab.RIDES -> screen("rides") { TripsScreen(this, home = true) }
+                Tab.PREVIOUS -> screen("previous") { TripsScreen(this, home = false) }
                 Tab.LIVE -> screen("ride") { RideScreen(this) }
-                Tab.SPEEDO -> screen("speedo") { SpeedoScreen(this) }
+                Tab.EXPLORE -> screen("explore") { ExploreScreen(this) }
                 Tab.GARAGE -> when (bikeSection) {
-                    BIKE_THERMALS -> screen("thermals") { ThermalsScreen(this) }
+                    BIKE_FUEL -> screen("fuel") { FuelScreen(this) }
                     BIKE_SERVICE -> screen("maintenance") { MaintenanceScreen(this) }
-                    else -> screen("fuel") { FuelScreen(this) }
+                    BIKE_MOTION -> screen("motion") { MotionScreen(this) }
+                    else -> screen("thermals") { ThermalsScreen(this) }
                 }
             },
         )
@@ -422,23 +497,23 @@ class MainActivity : Activity() {
     }
 
     fun showDashTest() = swapTo(screen("dash") { DashTestScreen(this) })
-
+    fun showGroup() = swapTo(screen("group") { GroupScreen(this) })
     fun showTalk() = swapTo(screen("talk") { TalkScreen(this) })
-
+    fun showSpeedo() = swapTo(screen("speedo") { SpeedoScreen(this) })
     fun showSettingsTab() = swapTo(screen("settings") { SettingsScreen(this) })
 
-    /** Which part of the Bike tab is open: Fuel, Thermals or Service. */
-    private var bikeSection = BIKE_FUEL
+    /** Which part of the Bike tab is open: Thermals, Fuel, Motion or Service. */
+    private var bikeSection = BIKE_THERMALS
 
-    /** Opens the Bike tab on Fuel, Thermals or Service. */
+    /** Opens the Bike tab on Thermals, Fuel, Motion or Service. */
     fun showBikeSection(section: Int) {
         bikeSection = section
         showTab(Tab.GARAGE)
     }
 
-    /** "Bike" and the Fuel / Thermals / Service switcher, at the top of each of the three. */
+    /** "Bike" and the Thermals / Fuel / Motion / Service switcher, at the top of each. */
     fun bikeHeader(section: Int): View {
-        val switcher = ui.segmented(listOf("Fuel", "Thermals", "Service"), section, fill = true, stay = false) { i ->
+        val switcher = ui.segmented(listOf("Thermals", "Fuel", "Motion", "Service"), section, fill = true, stay = false) { i ->
             if (i != bikeSection) showBikeSection(i)
         }
         return ui.vstack(
@@ -468,8 +543,23 @@ class MainActivity : Activity() {
 
     /** Opens one trip's details, with the Trips tab still selected. */
     fun showTrip(id: Long) {
+        tripReturn = currentTab ?: Tab.PREVIOUS
         swapTo(TripDetailScreen(this, id))
     }
+
+    /** The tab a trip was opened from (Trips, or Bike › Thermals / Motion), so Back returns there. */
+    private var tripReturn = Tab.PREVIOUS
+
+    /** Back from a trip: to the page it was opened from. */
+    fun backFromTrip() {
+        returningFromTrip = true
+        showTab(tripReturn)
+        returningFromTrip = false
+    }
+    private var returningFromTrip = false
+
+    /** True while a page is being shown again by Back from a trip: it keeps the trip the rider had picked. */
+    fun cameBackFromTrip(): Boolean = returningFromTrip
 
     /** A merged trip's stops, with the Trips tab still selected. */
     fun showStops(tripId: Long) {
@@ -939,9 +1029,11 @@ class MainActivity : Activity() {
         private const val REQ_NOTIFICATIONS = 9
         private const val REQ_CONTACTS = 10
         const val RIDE_CONNECT_PKG = "suzuki.com.suzuki"
-        const val BIKE_FUEL = 0
-        const val BIKE_THERMALS = 1
-        const val BIKE_SERVICE = 2
+        // In the order the Bike tab's switcher shows them.
+        const val BIKE_THERMALS = 0
+        const val BIKE_FUEL = 1
+        const val BIKE_MOTION = 2
+        const val BIKE_SERVICE = 3
         private const val REQ_LOCATION = 2
         private const val REQ_LOCATION_BG = 3
         private const val STATE_TAB = "tab"
