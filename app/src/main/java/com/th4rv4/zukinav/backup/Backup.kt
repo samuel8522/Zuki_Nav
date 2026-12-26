@@ -49,6 +49,13 @@ object Backup {
         val trips = TripStore.all(app).size
         val routes = all.count { it.parentFile?.name == "routes" }
         val motionFiles = all.count { it.parentFile?.name == "motion" }
+        // Range/mileage summary for the Space: same numbers Rides/Garage show.
+        val fuelState = com.th4rv4.zukinav.fuel.FuelStore.state(app)
+        val fuelMileage = com.th4rv4.zukinav.fuel.FuelStore.mileage(app)
+        val fuelOdo = fuelState.lastOdoKm
+        val fuelRange = fuelOdo?.let { com.th4rv4.zukinav.fuel.FuelStore.range(app, it) }
+        val dedupedRefills = com.th4rv4.zukinav.fuel.FuelBook.dedupeRefills(fuelState.refills)
+        val lastFull = dedupedRefills.lastOrNull { it.full }
         val created = System.currentTimeMillis()
         ZipOutputStream(out.buffered()).use { zip ->
             zip.putNextEntry(ZipEntry("manifest.json"))
@@ -61,6 +68,8 @@ object Backup {
                     .put("trips", trips)
                     .put("routes", routes)
                     .put("motionFiles", motionFiles)
+                    .put("rangeKm", fuelRange?.km ?: JSONObject.NULL)
+                    .put("mileageKmPerL", fuelMileage.average ?: JSONObject.NULL)
                     .put(
                         "seriesFormat",
                         "files/motion/<tripId>.txt rows: " +
@@ -69,6 +78,27 @@ object Backup {
                             "E <B|A> <wallMs> <peakGX100> <secondsX10> <lat|-> <lng|-> <fromKmh> <toKmh>; " +
                             "S key=value summary",
                     )
+                    .toString(2).toByteArray(),
+            )
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("fuel-summary.json"))
+            zip.write(
+                JSONObject()
+                    .put("rangeKm", fuelRange?.km ?: JSONObject.NULL)
+                    .put("rangeIsEstimate", fuelRange?.estimate ?: JSONObject.NULL)
+                    .put("mileageKmPerL", fuelMileage.average ?: JSONObject.NULL)
+                    .put("lastTankMileageKmPerL", fuelMileage.last ?: JSONObject.NULL)
+                    .put("costPerKmRupees", fuelMileage.costPerKm ?: JSONObject.NULL)
+                    .put("odoKm", fuelOdo ?: JSONObject.NULL)
+                    .put("fuelBars", fuelState.gaugeBars ?: JSONObject.NULL)
+                    .put("lastFullFillOdoKm", lastFull?.odoKm ?: JSONObject.NULL)
+                    .put(
+                        "kmSinceFullFill",
+                        if (fuelOdo != null && lastFull != null) fuelOdo - lastFull.odoKm else JSONObject.NULL,
+                    )
+                    .put("refills", fuelState.refills.size)
+                    .put("refillsAfterDedupe", dedupedRefills.size)
+                    .put("duplicateRefillsRemoved", fuelState.refills.size - dedupedRefills.size)
                     .toString(2).toByteArray(),
             )
             zip.closeEntry()

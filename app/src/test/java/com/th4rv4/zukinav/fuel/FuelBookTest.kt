@@ -159,4 +159,35 @@ class FuelBookTest {
         assertTrue((1..6).none { FuelBook.segmentLit(null, it) })
         assertFalse(FuelBook.reserveLit(null))
     }
+
+    @Test fun duplicateOdoRefillsDoNotHalveMileage() {
+        // Auto-detected refill + manual full fill at the same ODO, same litres:
+        // counting both would give ~14.9 km/l instead of ~29.8.
+        val refills = listOf(
+            Refill(at = 1_000, odoKm = 26_000, barsBefore = 1, barsAfter = 6, litres = 10.0, full = true),
+            Refill(at = 2_000, odoKm = 26_300, barsBefore = 1, barsAfter = 6, litres = 10.067, full = false),
+            Refill(at = 3_000, odoKm = 26_300, barsBefore = -1, barsAfter = 6, litres = 10.067, full = true),
+        )
+        assertEquals(2, FuelBook.dedupeRefills(refills).size)
+        val mileage = FuelBook.mileage(refills)
+        assertEquals(29.8, mileage.average!!, 0.05)
+        assertEquals(29.8, mileage.last!!, 0.05)
+    }
+
+    @Test fun rangeFromFullFillTankTimesMileageMinusKmSince() {
+        val refills = listOf(
+            Refill(at = 1_000, odoKm = 26_000, barsBefore = 1, barsAfter = 6, litres = 10.0, full = true),
+            Refill(at = 2_000, odoKm = 26_300, barsBefore = 1, barsAfter = 6, litres = 10.067, full = false),
+            Refill(at = 3_000, odoKm = 26_300, barsBefore = -1, barsAfter = 6, litres = 10.067, full = true),
+        )
+        val spec = FuelBook.specFor("V-Strom SX")!!   // 12 L tank
+        val state = FuelState(refills = refills, gaugeBars = 6, lastOdoKm = 26_328)
+        val range = FuelBook.range(state, 26_328, spec, FuelBook.mileage(refills))!!
+        // 12 x 29.8 - 28 km since full fill = ~330 km.
+        assertEquals(330, range.km)
+        assertFalse(range.estimate)
+        // Clamped at zero long after the full fill.
+        val empty = FuelBook.range(state, 27_000, spec, FuelBook.mileage(refills))!!
+        assertEquals(0, empty.km)
+    }
 }

@@ -177,7 +177,7 @@ class FuelScreen(host: MainActivity) : Screen(host) {
             bars == null -> "Turn the ignition on with the app connected to read the fuel gauge"
             bars == 0 -> "0 of ${FuelBook.MAX_BARS} bars"
             range?.estimate == true -> "$bars of ${FuelBook.MAX_BARS} bars · Estimate, still learning"
-            else -> "$bars of ${FuelBook.MAX_BARS} bars · learned from $learnedBars bars"
+            else -> "$bars of ${FuelBook.MAX_BARS} bars · from last full fill × mileage"
         }
 
         average.text = FuelFormat.kmpl(mileage.average)

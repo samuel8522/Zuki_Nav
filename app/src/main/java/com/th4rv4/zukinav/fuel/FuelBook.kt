@@ -1,6 +1,7 @@
 package com.th4rv4.zukinav.fuel
 
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
  * A refill: the fuel bars went up (or the rider added one by hand).
@@ -161,9 +162,26 @@ object FuelBook {
         ) to null
     }
 
-    /** Km/l from full tank to full tank, counting every refill in between. */
+    /**
+     * Drops duplicate refills at the same odometer — e.g. the dash auto-detects
+     * a refill and the rider also adds it by hand at the same ODO. Counting both
+     * double-counts litres and halves the mileage. Keeps the full fill if one
+     * duplicate is full, else the one with litres known, else the first.
+     */
+    fun dedupeRefills(refills: List<Refill>): List<Refill> =
+        refills.sortedBy { it.at }
+            .groupBy { it.odoKm }
+            .values
+            .map { sameOdo ->
+                sameOdo.firstOrNull { it.full }
+                    ?: sameOdo.firstOrNull { (it.litres ?: 0.0) > 0 }
+                    ?: sameOdo.first()
+            }
+            .sortedBy { it.at }
+
+    /** Km/l from full tank to full tank only, after removing same-ODO duplicates. */
     fun mileage(refills: List<Refill>): Mileage {
-        val list = refills.sortedBy { it.at }
+        val list = dedupeRefills(refills)
         val perTank = ArrayList<Double>()
         var totalKm = 0.0
         var totalLitres = 0.0
@@ -234,10 +252,30 @@ object FuelBook {
     }
 
     /**
-     * Km left before the tank is empty. [estimate] is true while it still
-     * leans on the tank size instead of what the bike has shown.
+     * Km left before the tank is empty.
+     *
+     * Primary method, once a full fill and a full-to-full mileage are known:
+     * range = tank litres × mileage − km ridden since that full fill
+     * (plus any litres added after it × mileage), clamped at zero. This is
+     * steadier than the coarse 6-bar gauge. Falls back to the learned
+     * km-per-bar estimate when there is no full fill / mileage yet;
+     * [Range.estimate] is true for that fallback.
      */
     fun range(s: FuelState, odoKm: Int, spec: FuelSpec, mileage: Mileage): Range? {
+        val kmplKnown = mileage.average
+        if (kmplKnown != null && kmplKnown > 0) {
+            val deduped = dedupeRefills(s.refills)
+            val lastFull = deduped.lastOrNull { it.full }
+            if (lastFull != null && odoKm >= lastFull.odoKm) {
+                val addedAfter = deduped
+                    .filter { it.at > lastFull.at && !it.litresEstimated }
+                    .sumOf { it.litres ?: 0.0 }
+                val km = spec.tankLitres * kmplKnown +
+                    addedAfter * kmplKnown -
+                    (odoKm - lastFull.odoKm)
+                return Range(max(0.0, km).roundToInt(), estimate = false)
+            }
+        }
         val bars = s.gaugeBars ?: return null
         val kmpl = mileage.average ?: spec.defaultKmpl
         val current = kmForBar(s, bars, spec, kmpl)
