@@ -5,6 +5,38 @@ https://github.com/th4rv4/Zuki_Nav, source commit
 `d045037d5d5ba95c19544afda61765ad71b633d8`). The original author and license
 are retained. Not affiliated with Suzuki, Google, 3GPP, UIC or a railway operator.
 
+## 0.5.1 Alpha — SOS with coordinates, rider position beacons, voice history, hardened voice service
+
+- Live SOS: an always-visible Emergency section sends the chosen SOS message
+  plus the phone's latest GPS fix to the joined channel as a structured,
+  encrypted `sos` message. Every rider gets a vibrating, prioritized banner
+  with the coordinates and an Open map button. Works over Internet and
+  Nearby mode. Riders only: no emergency services or emergency contacts are
+  contacted.
+- Rider positions: while "Share my position with the group while riding" is
+  on (Talk settings, on by default), each joined phone beacons its GPS
+  position every 10 seconds inside the same encrypted signaling channel.
+  The connected-riders list shows each rider's distance and compass
+  direction from you, with an Open map button. Positions are never stored
+  on any server; beaconing stops the moment Talk is left, the switch is
+  turned off, or the screen goes off. Receiving riders need the same build
+  to see positions.
+- Voice history: each outgoing group PTT transmission is recorded locally
+  (Opus/WebM, device storage only) and listed under "Voice history · this
+  phone" with instant replay and per-clip delete. Newest 50 kept, nothing
+  uploaded, other riders cannot see it. Records only this phone's own
+  outgoing floor time, not other riders' audio.
+- Voice service hardening: the experimental foreground session now holds a
+  partial wake lock, media audio focus and a MediaSession, so paired
+  headset/media buttons can drive PTT through the media-button path while
+  the screen is off. Screen-off PTT and background audio delivery still
+  require verification on physical devices (A73/Infinix). The wake lock
+  holds up to 4 hours per session.
+- Storage rules unit-tested (name validation, timestamp parse, 50-clip
+  retention, size caps). No new permissions: uses existing fine location
+  and wake lock grants. Position and SOS messages share the existing
+  end-to-end encrypted signaling envelope.
+
 ## 0.5.0 Alpha — private synced channels and dedicated services
 - Three independently scoped group types: **Voice (MCPTT-inspired)**, **Video
   (MCVideo-inspired)**, and **Data (MCData-inspired)**. Each has a separate

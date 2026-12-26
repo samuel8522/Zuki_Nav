@@ -132,12 +132,13 @@ class TrailTalkScreen(host: MainActivity) : Screen(host) {
                 if(enable) {
                     if(!host.hasWindowFocus() || host.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)return@runOnUiThread
                     try {
-                        RiderVoiceService.endSession={host.runOnUiThread{keepVoice=false;web.evaluateJavascript("window.TrailTalk?.leave()",null)}}
+                        RiderVoiceService.endSession={host.runOnUiThread{keepVoice=false;RiderVoiceService.pttHook=null;web.evaluateJavascript("window.TrailTalk?.leave()",null)}}
                         host.startForegroundService(android.content.Intent(host,RiderVoiceService::class.java))
                         keepVoice=true
+                        RiderVoiceService.pttHook={down->host.runOnUiThread{if(down)web.evaluateJavascript("window.TrailTalk?.hardwarePress()",null)else releaseHardwareKey()}}
                     }catch(_:Exception){keepVoice=false}
                 }else{
-                    keepVoice=false;RiderVoiceService.endSession=null
+                    keepVoice=false;RiderVoiceService.pttHook=null;RiderVoiceService.endSession=null
                     host.stopService(android.content.Intent(host,RiderVoiceService::class.java))
                 }
             }
@@ -166,6 +167,37 @@ class TrailTalkScreen(host: MainActivity) : Screen(host) {
                 host.toast("Channel copied")
             }
         }
+        @JavascriptInterface fun locationFix(): String {
+            if (host.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return ""
+            val lm = host.getSystemService(Context.LOCATION_SERVICE) as android.location.LocationManager
+            var best: android.location.Location? = null
+            for (provider in listOf(android.location.LocationManager.GPS_PROVIDER, android.location.LocationManager.NETWORK_PROVIDER, android.location.LocationManager.PASSIVE_PROVIDER)) {
+                try { val l = lm.getLastKnownLocation(provider) ?: continue
+                    if (best == null || l.time > best!!.time) best = l
+                } catch (_: Exception) { }
+            }
+            val l = best ?: return ""
+            val o = JSONObject().put("lat", l.latitude).put("lon", l.longitude).put("ts", l.time)
+            if (l.hasAccuracy()) o.put("acc", l.accuracy.toDouble())
+            if (l.hasSpeed()) o.put("spd", l.speed.toDouble())
+            if (l.hasBearing()) o.put("hdg", l.bearing.toDouble())
+            return o.toString()
+        }
+
+        @JavascriptInterface fun openMap(lat: Double, lon: Double) {
+            host.runOnUiThread {
+                try { host.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("geo:$lat,$lon?q=$lat,$lon")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) { }
+            }
+        }
+
+        @JavascriptInterface fun saveVoiceClip(name: String, base64: String): Boolean = VoiceHistory.save(host.applicationContext, name, base64)
+
+        @JavascriptInterface fun voiceClips(): String = VoiceHistory.list(host.applicationContext)
+
+        @JavascriptInterface fun voiceClipData(id: String): String = VoiceHistory.data(host.applicationContext, id)
+
+        @JavascriptInterface fun deleteVoiceClip(id: String): Boolean = VoiceHistory.delete(host.applicationContext, id)
+
         @JavascriptInterface fun send(raw: String) {
             // JS only supplies encrypted signaling envelopes from the bundled page.
             val packet = raw.toByteArray(Charsets.UTF_8)
@@ -240,5 +272,5 @@ class TrailTalkScreen(host: MainActivity) : Screen(host) {
         stopLan(); web.evaluateJavascript("window.TrailTalk?.suspend()", null); web.onPause()
     }
     override fun onShow() { web.onResume(); web.evaluateJavascript("window.TrailTalk?.resume()", null) }
-    fun dispose() { keepVoice=false;RiderVoiceService.endSession=null;host.stopService(android.content.Intent(host,RiderVoiceService::class.java));try { pendingMediaRequest?.deny() } catch (_:Exception) {}; pendingMediaRequest=null; stopLan(); web.evaluateJavascript("window.TrailTalk?.leave()", null); web.removeJavascriptInterface("TrailLan"); web.destroy() }
+    fun dispose() { keepVoice=false;RiderVoiceService.pttHook=null;RiderVoiceService.endSession=null;host.stopService(android.content.Intent(host,RiderVoiceService::class.java));try { pendingMediaRequest?.deny() } catch (_:Exception) {}; pendingMediaRequest=null; stopLan(); web.evaluateJavascript("window.TrailTalk?.leave()", null); web.removeJavascriptInterface("TrailLan"); web.destroy() }
 }
