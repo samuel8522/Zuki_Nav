@@ -1019,6 +1019,37 @@ class MainActivity : Activity() {
         requestPermissions(perms.toTypedArray(), 1)
     }
 
+
+    private var wifiDirectDone: ((Boolean) -> Unit)? = null
+
+    /**
+     * Runtime-request the Wi-Fi Direct permission, then run [done].
+     * Android 13+: NEARBY_WIFI_DEVICES. Samsung's Settings "Nearby devices"
+     * toggle only covers Bluetooth, so riders who granted that still hit
+     * the old check — the system prompt here is the fix. Below 13 the p2p
+     * permission is fine location. Already-granted (either permission on
+     * 13+, see WifiDirectHelper.hasPermission) runs [done] immediately.
+     */
+    fun requestWifiDirectPermission(done: (Boolean) -> Unit) {
+        val granted = if (Build.VERSION.SDK_INT >= 33) {
+            checkSelfPermission(Manifest.permission.NEARBY_WIFI_DEVICES) ==
+                PackageManager.PERMISSION_GRANTED ||
+                checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED
+        } else {
+            checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED
+        }
+        if (granted) { done(true); return }
+        wifiDirectDone = done
+        val perm = if (Build.VERSION.SDK_INT >= 33) {
+            Manifest.permission.NEARBY_WIFI_DEVICES
+        } else {
+            Manifest.permission.ACCESS_FINE_LOCATION
+        }
+        requestPermissions(arrayOf(perm), REQ_WIFI_DIRECT)
+    }
+
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         when (requestCode) {
@@ -1027,6 +1058,13 @@ class MainActivity : Activity() {
                 else finishLocationRequest()
             }
             REQ_LOCATION_BG -> finishLocationRequest()
+            REQ_WIFI_DIRECT -> {
+                val done = wifiDirectDone; wifiDirectDone = null
+                done?.invoke(
+                    grantResults.isNotEmpty() &&
+                        grantResults[0] == PackageManager.PERMISSION_GRANTED,
+                )
+            }
             REQ_CONTACTS -> {
                 if (hasContactsPermission()) prefs.contactsDenials = 0
                 else if (grantResults.isNotEmpty()) prefs.contactsDenials = prefs.contactsDenials + 1
@@ -1398,6 +1436,7 @@ class MainActivity : Activity() {
         private const val REQ_WAKE = 7
         private const val REQ_PAPER = 8
         private const val REQ_MIC = 11
+        private const val REQ_WIFI_DIRECT = 12
     }
 }
 

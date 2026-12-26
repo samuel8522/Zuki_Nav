@@ -386,10 +386,16 @@ class TalkScreen(host: MainActivity) : Screen(host) {
                 offnetText,
                 host.ui.hstack(10,
                     host.ui.button("Wi-Fi Direct group", Ui.Btn.SECONDARY, 50) {
-                        web.wifiDirect.createGroup()
+                        host.requestWifiDirectPermission { granted ->
+                            if (granted) web.wifiDirect.createGroup()
+                            else host.toast("Allow Nearby Wi-Fi devices to create the group")
+                        }
                     },
                     host.ui.button("Join Wi-Fi Direct", Ui.Btn.SECONDARY, 50) {
-                        web.wifiDirect.discoverAndConnect()
+                        host.requestWifiDirectPermission { granted ->
+                            if (granted) web.wifiDirect.discoverAndConnect()
+                            else host.toast("Allow Nearby Wi-Fi devices to join")
+                        }
                     },
                     host.ui.button("PC5 check", Ui.Btn.SECONDARY, 50) {
                         offnetText.text = Pc5Capability.check(host).summary()
