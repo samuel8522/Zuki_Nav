@@ -36,6 +36,16 @@ object TalkCodes {
         return code.takeIf { isValid(it) }
     }
 
+    /** Protocol v2: code never on the wire. Topic/key domain-separated hashes. */
+    const val PROTOCOL_VERSION = 2
+    fun topicSeed(code: String): String = "tt-talk-topic-v2:${normalize(code)}"
+    fun keySeed(code: String): String = "tt-talk-key-v2:${normalize(code)}"
+    fun topic(code: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(topicSeed(code).toByteArray(Charsets.UTF_8))
+        return "tt-talk/v2/" + digest.joinToString("") { "%02x".format(it) }
+    }
+
     fun inviteText(code: String, group: Boolean): String {
         val c = normalize(code)
         val what = if (group) "group ride" else "Talk channel"

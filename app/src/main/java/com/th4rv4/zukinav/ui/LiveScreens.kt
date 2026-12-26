@@ -42,8 +42,10 @@ import kotlin.math.roundToInt
  */
 object AudioRoute {
     private var previousMode: Int? = null
+    private val owners = mutableSetOf<String>()
 
-    fun start(ctx: Context): String {
+    fun start(ctx: Context, owner: String = "talk"): String {
+        owners += owner
         val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         if (previousMode == null) previousMode = am.mode
         return try {
@@ -76,7 +78,9 @@ object AudioRoute {
         }
     }
 
-    fun stop(ctx: Context) {
+    fun stop(ctx: Context, owner: String = "talk") {
+        owners -= owner
+        if (owners.isNotEmpty()) return // another live screen still needs the route
         val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         try {
             if (Build.VERSION.SDK_INT >= 31) am.clearCommunicationDevice()
@@ -132,6 +136,17 @@ fun copyToClipboard(host: MainActivity, label: String, text: String) {
     host.toast("Copied")
 }
 
+/** Single live engine: Talk and Group never hold the mic at the same time. */
+object LiveEngine {
+    var active: LiveWeb? = null
+        private set
+    fun claim(web: LiveWeb) {
+        if (active !== web) active?.leave()
+        active = web
+    }
+    fun release(web: LiveWeb) { if (active === web) active = null }
+}
+
 /** The live Talk/Group web engine (assets/talk.html) in a secure-context WebView. */
 class LiveWeb(
     private val host: MainActivity,
@@ -158,9 +173,9 @@ class LiveWeb(
         @JavascriptInterface fun copy(text: String) =
             host.runOnUiThread { copyToClipboard(host, "ThrottleTrail code", text) }
         @JavascriptInterface fun onJoined(code: String, name: String, role: String) =
-            host.runOnUiThread { joinedCode = code; this@LiveWeb.onJoined(code) }
+            host.runOnUiThread { joinedCode = code; LiveEngine.claim(this@LiveWeb); this@LiveWeb.onJoined(code) }
         @JavascriptInterface fun onLeave() =
-            host.runOnUiThread { AudioRoute.stop(host) }
+            host.runOnUiThread { joinedCode = ""; LiveEngine.release(this@LiveWeb); AudioRoute.stop(host, mode) }
         @JavascriptInterface fun onGroup(kind: String, text: String, name: String) =
             host.runOnUiThread { this@LiveWeb.onGroup(kind, text, name) }
     }
@@ -192,7 +207,8 @@ class LiveWeb(
                 val micOk = host.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
                     PackageManager.PERMISSION_GRANTED
                 val wanted = request.resources.filter {
-                    it == PermissionRequest.RESOURCE_AUDIO_CAPTURE
+                    it == PermissionRequest.RESOURCE_AUDIO_CAPTURE ||
+                        it == PermissionRequest.RESOURCE_VIDEO_CAPTURE
                 }.toTypedArray()
                 if (micOk && wanted.isNotEmpty()) request.grant(wanted) else request.deny()
             }
@@ -208,6 +224,18 @@ class LiveWeb(
         if (loaded && TalkCodes.isValid(c) && c != joinedCode) join(c)
     }
 
+    fun leave() {
+        if (loaded) webView.evaluateJavascript("window.TTTalk && TTTalk.leave()", null)
+    }
+    /** Floating PTT (any tab): hold/release, preset short messages, emergency. */
+    fun externalPtt(down: Boolean) {
+        if (loaded) webView.evaluateJavascript(
+            "window.TTTalk && TTTalk.externalPtt($down)", null)
+    }
+    fun preset(text: String, emergency: Boolean = false) {
+        if (loaded) webView.evaluateJavascript(
+            "window.TTTalk && TTTalk.preset(${JSONObject.quote(text)}, $emergency)", null)
+    }
     fun join(code: String) {
         val c = TalkCodes.normalize(code)
         if (loaded) webView.evaluateJavascript(
@@ -236,7 +264,7 @@ class TalkScreen(host: MainActivity) : Screen(host) {
         onJoined = { code ->
             TTStore.put(host, "talk_code", code)
             codeText.text = "Channel $code · ${TalkCodes.deepLink(code)}"
-            routeText.text = "Audio route: " + AudioRoute.start(host)
+            routeText.text = "Audio route: " + AudioRoute.start(host, "talk")
         },
     )
     override val view: View = build()
@@ -272,7 +300,7 @@ class TalkScreen(host: MainActivity) : Screen(host) {
     override fun onShow() {
         web.loadIfReady()
         web.joinIfDifferent(TTStore.get(host, "talk_code"))
-        routeText.text = "Audio route: " + AudioRoute.start(host)
+        routeText.text = "Audio route: " + AudioRoute.start(host, "talk")
         val c = TalkCodes.normalize(TTStore.get(host, "talk_code"))
         if (c.isNotBlank()) codeText.text = "Channel $c · ${TalkCodes.deepLink(c)}"
     }
@@ -291,7 +319,7 @@ class GroupScreen(host: MainActivity) : Screen(host) {
         onJoined = { code ->
             TTStore.put(host, "group_code", code)
             codeText.text = code
-            routeText.text = "Audio route: " + AudioRoute.start(host)
+            routeText.text = "Audio route: " + AudioRoute.start(host, "group")
         },
         onGroup = { kind, text, name ->
             if (text.isNotBlank()) {
@@ -402,7 +430,7 @@ class GroupScreen(host: MainActivity) : Screen(host) {
         web.loadIfReady()
         web.joinIfDifferent(TTStore.get(host, "group_code"))
         codeText.text = currentCode()
-        routeText.text = "Audio route: " + AudioRoute.start(host)
+        routeText.text = "Audio route: " + AudioRoute.start(host, "group")
     }
 }
 
@@ -512,7 +540,7 @@ class HelmetScreen(host: MainActivity) : Screen(host) {
             status.text = "Speech recognition is not available on this phone (needs Google speech services)."
             return
         }
-        val route = AudioRoute.start(host)
+        val route = AudioRoute.start(host, "helmet")
         status.text = "Listening via $route…"
         recognizer?.destroy()
         recognizer = SpeechRecognizer.createSpeechRecognizer(host).apply {
@@ -596,6 +624,7 @@ class HelmetScreen(host: MainActivity) : Screen(host) {
 
     override fun onHide() {
         try { recognizer?.stopListening() } catch (e: Exception) { }
+        AudioRoute.stop(host, "helmet")
     }
 }
 

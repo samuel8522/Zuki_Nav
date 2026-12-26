@@ -39,6 +39,15 @@ class TalkCoreTest {
         assertTrue(t.contains("throttletrail://join?code=ABC123"))
     }
 
+    @Test fun protocolV2TopicHidesCode() {
+        val topic = TalkCodes.topic("ABC123")
+        assertTrue(topic.startsWith("tt-talk/v2/"))
+        assertFalse(topic.contains("ABC123"))
+        assertEquals(64, topic.removePrefix("tt-talk/v2/").length)
+        assertEquals(topic, TalkCodes.topic("abc-123"))
+        assertFalse(TalkCodes.topicSeed("ABC123") == TalkCodes.keySeed("ABC123"))
+    }
+
     @Test fun voiceParserCommands() {
         assertEquals(VoiceCommand.StartRide, VoiceParser.parse("Start ride"))
         assertEquals(VoiceCommand.StopRide, VoiceParser.parse("stop the ride"))

@@ -363,12 +363,12 @@ class SpeedoScreen(host: MainActivity) : Screen(host), SensorEventListener, Loca
     override fun onSensorChanged(event: SensorEvent) {
         // Complementary fusion: gyro carries fast lean changes, gravity
         // vector pulls drift back. Portrait, screen facing the rider, so
-        // gyro z is roll rate about the forward axis (right lean positive).
+        // gyro -z is roll rate about forward axis (right lean positive).
         when (event.sensor.type) {
-            Sensor.TYPE_GYROSCOPE -> gyroRateDegS = Math.toDegrees(event.values[2].toDouble())
+            Sensor.TYPE_GYROSCOPE -> gyroRateDegS = -Math.toDegrees(event.values[2].toDouble()) // clockwise (right lean) is -z
             else -> {
                 val x = event.values[0]; val y = event.values[1]
-                gravityRoll = Math.toDegrees(atan2(x.toDouble(), y.toDouble())).toFloat()
+                gravityRoll = Math.toDegrees(atan2(-x.toDouble(), y.toDouble())).toFloat() // right lean: gravity x<0
             }
         }
         val dt = if (lastFilterNs == 0L) 0.0 else (event.timestamp - lastFilterNs) / 1e9

@@ -14,42 +14,68 @@ button{border:0;border-radius:14px;padding:14px 16px;font-size:16px;font-weight:
 button:active{transform:scale(.99)}button:disabled{opacity:.45}
 .row{display:flex;gap:10px}.row>*{flex:1}
 .primary{background:var(--acc);color:#04150a}.danger{background:var(--bad);color:#fff}
-#status{font-size:14px;color:var(--mut);line-height:1.45}
-#status b{color:var(--txt)}
+#status{font-size:14px;color:var(--mut);line-height:1.45}#status b{color:var(--txt)}
+#banner{display:none;background:#7f1d1d;border:2px solid var(--bad);border-radius:14px;padding:12px;margin:10px 0;font-weight:700}
+#floor{font-size:13px;color:var(--mut);margin:8px 0}
 #ptt{width:100%;height:128px;border-radius:24px;font-size:26px;background:var(--acc);color:#04150a;touch-action:none;user-select:none;-webkit-user-select:none}
-#ptt.talking{background:var(--warn);color:#1a1000}
+#ptt.talking{background:var(--warn);color:#1a1000}#ptt.queued{background:#475569;color:#fff}
 .toggle.on{background:var(--acc);color:#04150a}
-.rider{display:flex;justify-content:space-between;align-items:center;padding:11px 12px;border:1px solid var(--line);border-radius:12px;margin:7px 0;background:#101c36}
+.rider{display:flex;justify-content:space-between;align-items:center;padding:11px 12px;border:1px solid var(--line);border-radius:12px;margin:7px 0;background:#101c36;cursor:pointer}
 .rider.talking{border-color:var(--acc);box-shadow:0 0 0 2px rgba(34,197,94,.35)}
+.rider.private{border-color:var(--warn)}
 .dot{width:11px;height:11px;border-radius:50%;background:#64748b;display:inline-block;margin-right:8px}
 .dot.on{background:var(--acc)}.small{font-size:12px;color:var(--mut)}
-#groupLog div{padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}
+#groupLog div,#dataLog div{padding:8px 0;border-bottom:1px solid var(--line);font-size:14px;word-break:break-word}
+#dataLog img{max-width:100%;border-radius:10px;margin-top:6px}
 .hidden{display:none!important}.note{font-size:12px;color:var(--mut);line-height:1.5}
+#videos{display:grid;grid-template-columns:1fr 1fr;gap:8px}#videos video{width:100%;border-radius:12px;background:#000;aspect-ratio:4/3;object-fit:cover}
+.badge{font-size:11px;border:1px solid var(--line);border-radius:99px;padding:2px 8px;color:var(--mut)}
 </style></head><body>
 <h1 id="title">Live Talk</h1>
 <div id="status">Not joined. Create a channel or enter a code from another rider.</div>
+<div id="banner" role="alert"></div>
 
 <div class="card" id="joinCard">
   <label>Your name</label><input id="name" maxlength="24" autocomplete="off" placeholder="Sammy">
+  <label>Functional identity (role)</label>
+  <select id="role"><option value="rider">Rider</option><option value="lead">Lead</option><option value="tail">Tail / Sweep</option><option value="medic">Medic / Support</option></select>
+  <label>Call priority</label>
+  <select id="priority"><option value="0">Normal</option><option value="1">High (lead / safety)</option><option value="2">Emergency</option></select>
   <label>Channel code (4–8 characters)</label><input id="code" maxlength="8" autocomplete="off" autocapitalize="characters" placeholder="ABC123">
-  <div id="roleWrap" class="hidden"><label>Group role</label>
-    <select id="role"><option value="rider">Rider</option><option value="lead">Lead</option><option value="tail">Tail</option></select></div>
   <div class="row" style="margin-top:12px">
     <button id="createBtn" class="primary">Create channel</button>
     <button id="joinBtn">Join code</button>
   </div>
-  <p class="note">Same code in the app or ThrottleTrail Space = same live channel. Voice is live peer-to-peer over Wi-Fi / mobile internet. Bluetooth is for your helmet headset; it is not a phone-to-phone mesh here.</p>
+  <p class="note">MCX-inspired group/private push-to-talk (consumer app, not certified FRMCS/MCPTT). Same code in app or Space = same channel. Channel code is never sent in plain text on the relay (hashed topic, encrypted payloads). Voice/video is peer-to-peer over Wi-Fi / mobile internet; Bluetooth is your helmet headset link.</p>
 </div>
 
 <div class="card hidden" id="talkCard">
   <div class="row"><button id="shareBtn">Invite / share</button><button id="copyBtn">Copy code</button><button id="leaveBtn" class="danger">Leave</button></div>
-  <h2>Riders (<span id="count">1</span>/12)</h2><div id="roster"></div>
+  <div id="floor">Floor free</div>
+  <h2>Riders (<span id="count">1</span>/12) <span class="badge">tap rider = private call</span></h2><div id="roster"></div>
   <button id="ptt">HOLD TO TALK</button>
   <div class="row" style="margin-top:10px">
     <button id="openMicBtn" class="toggle">Open mic: OFF</button>
     <button id="muteBtn" class="toggle">Mute: OFF</button>
   </div>
-  <p class="note">Mic sends only while you hold, unless Open mic is on. Keep the app open while riding; Android may pause voice if the app is killed.</p>
+  <div class="row" style="margin-top:10px">
+    <button id="videoBtn" class="toggle">Video: OFF</button>
+    <button id="emgBtn" class="danger">🚨 Emergency</button>
+  </div>
+  <div id="videos" style="margin-top:10px"></div>
+  <p class="note">Floor control: one talker at a time; higher priority pre-empts, others queue. Floor auto-releases after 30s. Private call sends your voice only to the tapped rider.</p>
+</div>
+
+<div class="card hidden" id="dataCard">
+  <h2>MCData — message / status / location / photo</h2>
+  <input id="dataText" maxlength="240" placeholder="Message to group…">
+  <div class="row" style="margin-top:10px"><button id="sendDataBtn">Send</button><button id="locBtn">Share location</button></div>
+  <div class="row" style="margin-top:10px">
+    <button data-status="OK 👍">OK</button><button data-status="Need fuel ⛽">Fuel</button>
+    <button data-status="Stopping ✋">Stopping</button><button data-status="Hazard ahead ⚠">Hazard</button>
+  </div>
+  <label>Photo (small, sent encrypted)</label><input id="photoIn" type="file" accept="image/*">
+  <div id="dataLog"></div>
 </div>
 
 <div class="card hidden" id="groupCard">
@@ -70,44 +96,45 @@ const ICE=[{urls:"stun:stun.l.google.com:19302"},{urls:"stun:stun1.l.google.com:
  {urls:"turns:openrelay.metered.ca:443",username:"openrelayproject",credential:"openrelayproject"}];
 const $=id=>document.getElementById(id);
 const myId=(crypto.randomUUID?crypto.randomUUID():"id-"+Date.now()+"-"+Math.random().toString(16).slice(2)).replace(/-/g,"").slice(0,20);
-let code="",myName="Rider",role="rider",mode="talk",joined=false,ws=null,brokerIdx=0,reconnectMs=1000,pingTimer=null,helloTimer=null,expireTimer=null;
-let key=null,localStream=null,pttHeld=false,openMic=false,muted=false;
-const peers=new Map(); // id -> {pc,name,role,talking,openMic,last,iceQueue,audio}
-const groupItems=[];
+let code="",myName="Rider",role="rider",priority=0,mode="talk",joined=false,ws=null,brokerIdx=0,reconnectMs=1000;
+let pingTimer=null,helloTimer=null,expireTimer=null,reconnectTimer=null,connecting=false,topic="";
+let key=null,localStream=null,videoStream=null,videoOn=false,pttHeld=false,openMic=false,muted=false;
+let privateTo=null,floorHolder=null,floorPriority=0,floorQueue=[],floorTimer=null,emergencyUntil=0;
+const peers=new Map(),groupItems=[],dataItems=[],seenMids=new Set();
 function normalizeCode(s){return String(s||"").toUpperCase().replace(/[^A-Z0-9]/g,"").slice(0,8);}
 function validCode(s){return /^[A-Z0-9]{4,8}$/.test(s);}
 function genCode(){const a="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";let s="";const r=new Uint8Array(6);crypto.getRandomValues(r);for(const b of r)s+=a[b%a.length];return s;}
 function setStatus(html){$("status").innerHTML=html;}
 function esc(s){return String(s||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
-function talkingNow(){return (pttHeld||openMic)&&!muted&&!!localStream;}
-function applyMic(){if(localStream)localStream.getAudioTracks().forEach(t=>t.enabled=talkingNow());
-  $("ptt").classList.toggle("talking",talkingNow());
-  $("ptt").textContent=muted?"MUTED":(talkingNow()?"TALKING…":"HOLD TO TALK");renderRoster();}
+function floorMine(){return floorHolder===myId;}
+function talkingNow(){return (pttHeld||openMic)&&!muted&&!!localStream&&floorMine();}
 function chime(up){try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return;const ctx=chime.ctx||(chime.ctx=new C());
   const o=ctx.createOscillator(),g=ctx.createGain();o.frequency.value=up?880:587;g.gain.value=.08;
   o.connect(g);g.connect(ctx.destination);o.start();g.gain.exponentialRampToValueAtTime(.0001,ctx.currentTime+.16);o.stop(ctx.currentTime+.17);}catch(e){}}
-/* ---- crypto: AES-GCM, key = SHA-256("tt-talk-v1:"+CODE), payload {v:1,enc:b64(iv+ciphertext)} ---- */
-async function deriveKey(c){const d=await crypto.subtle.digest("SHA-256",new TextEncoder().encode("tt-talk-v1:"+c));
+/* ---- v2 crypto: topic=tt-talk/v2/sha256hex("tt-talk-topic-v2:"+CODE) (code never on wire),
+   key=SHA-256("tt-talk-key-v2:"+CODE), envelope {v:2,enc:b64(iv+ciphertext)} ---- */
+async function shaHex(s){const d=new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s)));
+  return [...d].map(b=>b.toString(16).padStart(2,"0")).join("");}
+async function deriveKey(c){const d=await crypto.subtle.digest("SHA-256",new TextEncoder().encode("tt-talk-key-v2:"+c));
   return crypto.subtle.importKey("raw",d,{name:"AES-GCM"},false,["encrypt","decrypt"]);}
 function b64enc(bytes){let s="";for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode.apply(null,bytes.subarray(i,i+8192));return btoa(s);}
 function b64dec(s){const bin=atob(s),out=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)out[i]=bin.charCodeAt(i);return out;}
 async function encryptMsg(obj){const iv=crypto.getRandomValues(new Uint8Array(12));
   const ct=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv},key,new TextEncoder().encode(JSON.stringify(obj))));
   const all=new Uint8Array(12+ct.length);all.set(iv);all.set(ct,12);
-  return JSON.stringify({v:1,enc:b64enc(all)});}
-async function decryptMsg(text){const o=JSON.parse(text);if(o.v!==1||!o.enc)throw new Error("bad payload");
+  return JSON.stringify({v:2,enc:b64enc(all)});}
+async function decryptMsg(text){const o=JSON.parse(text);if(o.v!==2||!o.enc)throw new Error("bad payload");
   const all=b64dec(o.enc),iv=all.subarray(0,12),ct=all.subarray(12);
   const pt=await crypto.subtle.decrypt({name:"AES-GCM",iv},key,ct);
   return JSON.parse(new TextDecoder().decode(pt));}
-/* ---- minimal MQTT 3.1.1 over WebSocket (QoS 0) ---- */
+/* ---- minimal MQTT 3.1.1 over WebSocket (QoS 0), single-connect guard ---- */
 function encLen(n){const out=[];do{let b=n%128;n=Math.floor(n/128);if(n>0)b|=128;out.push(b);}while(n>0);return out;}
 function encStr(s){const b=new TextEncoder().encode(s);return [(b.length>>8)&255,b.length&255,...b];}
 function packet(type,body){return new Uint8Array([type,...encLen(body.length),...body]);}
-function mqttConnect(){const cid="tt-"+myId;
-  const body=[...encStr("MQTT"),4,0x02,0,60,...encStr(cid)];ws.send(packet(0x10,body));}
-function mqttSubscribe(topic){ws.send(packet(0x82,[0,1,...encStr(topic),0]));}
-function mqttPublish(topic,payload){if(!ws||ws.readyState!==1)return;
-  const body=[...encStr(topic),...new TextEncoder().encode(payload)];ws.send(packet(0x30,body));}
+function mqttConnect(){ws.send(packet(0x10,[...encStr("MQTT"),4,0x02,0,60,...encStr("tt-"+myId)]));}
+function mqttSubscribe(t){ws.send(packet(0x82,[0,1,...encStr(t),0]));}
+function mqttPublish(t,payload){if(!ws||ws.readyState!==1)return;
+  ws.send(packet(0x30,[...encStr(t),...new TextEncoder().encode(payload)]));}
 function parsePackets(buf){const out=[];let off=0;
   while(off<buf.length){let mult=1,len=0,i=off+1,digit;
     do{if(i>=buf.length)return{packets:out,rest:buf.subarray(off)};digit=buf[i++];len+=(digit&127)*mult;mult*=128;}while(digit&128);
@@ -115,83 +142,163 @@ function parsePackets(buf){const out=[];let off=0;
     out.push({type:buf[off]>>4,body:buf.subarray(i,i+len)});off=i+len;}
   return{packets:out,rest:new Uint8Array(0)};}
 let rxBuf=new Uint8Array(0);
-function connectMqtt(){if(!joined)return;
+function connectMqtt(){if(!joined||connecting||(ws&&(ws.readyState===0||ws.readyState===1)))return;
+  connecting=true;rxBuf=new Uint8Array(0);
   const url=BROKERS[brokerIdx%BROKERS.length];
-  setStatus("Joining <b>"+esc(code)+"</b> · connecting…");
-  try{ws=new WebSocket(url,"mqtt");}catch(e){scheduleReconnect();return;}
+  setStatus("Joining channel · connecting…");
+  try{ws=new WebSocket(url,"mqtt");}catch(e){connecting=false;scheduleReconnect();return;}
   ws.binaryType="arraybuffer";
-  ws.onopen=()=>{mqttConnect();};
+  ws.onopen=()=>mqttConnect();
   ws.onmessage=async ev=>{const chunk=new Uint8Array(ev.data);
     const merged=new Uint8Array(rxBuf.length+chunk.length);merged.set(rxBuf);merged.set(chunk,rxBuf.length);
     const parsed=parsePackets(merged);rxBuf=parsed.rest;
     for(const p of parsed.packets){
-      if(p.type===2){ // CONNACK
-        if(p.body[1]!==0){setStatus("Signaling refused — retrying on backup…");try{ws.close();}catch(e){}continue;}
-        reconnectMs=1000;mqttSubscribe("tt-talk/v1/"+code);
-        setStatus("Live on <b>"+esc(code)+"</b> · "+(brokerIdx%BROKERS.length===0?"primary":"backup")+" signaling · voice peer-to-peer");
+      if(p.type===2){
+        if(p.body[1]!==0){try{ws.close();}catch(e){}continue;}
+        connecting=false;reconnectMs=1000;mqttSubscribe(topic);
+        setStatus("Live on <b>"+esc(code)+"</b> · "+(brokerIdx%BROKERS.length===0?"primary":"backup")+" signaling · encrypted · voice peer-to-peer");
         sendHello();restartAllIce();
         clearInterval(pingTimer);pingTimer=setInterval(()=>{if(ws&&ws.readyState===1)ws.send(new Uint8Array([0xC0,0]));},25000);
-      }else if(p.type===3){ // PUBLISH
+      }else if(p.type===3){
         const tlen=(p.body[0]<<8)|p.body[1];
         const payload=new TextDecoder().decode(p.body.subarray(2+tlen));
-        try{const msg=await decryptMsg(payload);await handleMsg(msg);}catch(e){/* not for us / corrupt */}
+        try{const msg=await decryptMsg(payload);
+          if(msg.mid){if(seenMids.has(msg.mid))continue;seenMids.add(msg.mid);
+            if(seenMids.size>500)seenMids.delete(seenMids.values().next().value);}
+          await handleMsg(msg);}catch(e){}
       }
     }};
-  ws.onclose=()=>{clearInterval(pingTimer);if(joined){setStatus("Connection lost — reconnecting to <b>"+esc(code)+"</b>…");scheduleReconnect();}};
+  ws.onclose=()=>{connecting=false;clearInterval(pingTimer);rxBuf=new Uint8Array(0);
+    if(joined){setStatus("Connection lost — reconnecting…");scheduleReconnect();}};
   ws.onerror=()=>{try{ws.close();}catch(e){}};
 }
-function scheduleReconnect(){if(!joined)return;brokerIdx++;
-  setTimeout(connectMqtt,reconnectMs);reconnectMs=Math.min(reconnectMs*2,15000);}
-/* ---- signaling messages ---- */
+function scheduleReconnect(){if(!joined||reconnectTimer)return;brokerIdx++;
+  const jitter=Math.random()*400;
+  reconnectTimer=setTimeout(()=>{reconnectTimer=null;connectMqtt();},reconnectMs+jitter);
+  reconnectMs=Math.min(reconnectMs*2,15000);}
+/* ---- signaling ---- */
 async function send(obj){if(!joined||!key)return;
-  const base={from:myId,name:myName,talking:talkingNow(),openMic,role,ts:Date.now()};
-  mqttPublish("tt-talk/v1/"+code,await encryptMsg(Object.assign(base,obj)));}
-function sendHello(){send({t:"hello"});}
+  const base={from:myId,name:myName,role,priority,talking:talkingNow(),openMic,privateTo,
+    floorHolder,ts:Date.now(),mid:myId+"-"+Date.now()+"-"+Math.random().toString(16).slice(2,8)};
+  mqttPublish(topic,await encryptMsg(Object.assign(base,obj)));}
+function sendHello(){send({t:"hello",caps:["mcptt","mcvideo","mcdata","floor","private"]});}
 function sendState(){send({t:"state"});}
+/* ---- floor control (MCPTT-style) ---- */
+function floorLabel(){const el=$("floor");if(!el)return;
+  if(!floorHolder)el.textContent="Floor free"+(floorQueue.length?" · queue "+floorQueue.length:"");
+  else{const who=floorHolder===myId?"You":(peers.get(floorHolder)?.name||"Rider");
+    el.textContent="Floor: "+who+(floorPriority===2?" · EMERGENCY":floorPriority===1?" · high priority":"")+
+      (floorQueue.length?" · queue "+floorQueue.length:"");}}
+function setFloor(holder,prio,queue){floorHolder=holder;floorPriority=prio||0;
+  if(Array.isArray(queue))floorQueue=queue.filter(id=>id!==holder);
+  clearTimeout(floorTimer);
+  if(holder===myId)floorTimer=setTimeout(()=>{ // 30s floor timer
+    if(floorMine()&&!openMic){pttHeld=false;releaseFloor();setStatus("Floor released (30s limit). Hold again to talk.");}
+  },30000);
+  floorLabel();applyMic();}
+function requestFloor(){
+  if(floorMine())return true;
+  if(!floorHolder||priority>floorPriority||Date.now()<emergencyUntil&&priority===2){
+    setFloor(myId,priority,floorQueue.filter(id=>id!==myId));
+    send({t:"floor",action:"grant",holder:myId,queue:floorQueue});chime(true);return true;}
+  if(!floorQueue.includes(myId))floorQueue.push(myId);
+  send({t:"floor",action:"request",holder:floorHolder,queue:floorQueue});
+  floorLabel();applyMic();return false;}
+function releaseFloor(){
+  if(!floorMine()){floorQueue=floorQueue.filter(id=>id!==myId);return;}
+  const next=floorQueue.find(id=>id===myId||peers.has(id));
+  const rest=floorQueue.filter(id=>id!==next);
+  setFloor(next||null,next?(next===myId?priority:(peers.get(next)?.priority||0)):0,rest);
+  send({t:"floor",action:next?"grant":"release",holder:next||null,queue:rest});
+  chime(false);}
+function applyMic(){
+  const on=talkingNow();
+  if(localStream)localStream.getAudioTracks().forEach(t=>t.enabled=on);
+  // Private call: route my audio track only to the target peer.
+  const track=localStream?localStream.getAudioTracks()[0]:null;
+  for(const[id,p]of peers){if(!p.pc)continue;
+    for(const s of p.pc.getSenders())if(s.track&&s.track.kind==="audio"||s._audio){
+      s._audio=true;const want=on&&(!privateTo||privateTo===id);
+      try{s.replaceTrack(want?track:null);}catch(e){}}}
+  $("ptt").classList.toggle("talking",on);
+  $("ptt").classList.toggle("queued",pttHeld&&!floorMine());
+  $("ptt").textContent=muted?"MUTED":on?(privateTo?"TALKING · PRIVATE":"TALKING…"):
+    pttHeld?"QUEUED — waiting for floor":"HOLD TO TALK";
+  floorLabel();renderRoster();}
 async function handleMsg(m){if(!m||m.from===myId)return;
   if(m.to&&m.to!==myId&&m.t!=="hello")return;
   const now=Date.now();
-  if(m.t==="bye"){removePeer(m.from);return;}
+  if(m.t==="bye"){if(floorHolder===m.from)setFloor(null,0,floorQueue.filter(id=>id!==m.from));
+    removePeer(m.from);return;}
+  if(m.t==="emergency"){upsertPeer(m,now);emergencyUntil=now+60000;
+    const b=$("banner");b.style.display="block";
+    b.textContent="🚨 EMERGENCY — "+(m.name||"Rider")+" ("+(m.role||"rider")+"): "+(m.text||"needs help");
+    chime(true);setTimeout(chime,250,true);return;}
+  if(m.t==="floor"){upsertPeer(m,now);
+    if(m.action==="request"){
+      const q=Array.isArray(m.queue)?m.queue:[];
+      if(floorMine()&&priority<(m.priority||0)){ // pre-empted by higher priority
+        pttHeld=false;setFloor(m.from,m.priority||0,q.filter(id=>id!==m.from));
+        send({t:"floor",action:"grant",holder:m.from,queue:floorQueue});}
+      else floorQueue=[...new Set([...floorQueue,...q])].filter(id=>id!==floorHolder);
+    }else if(m.action==="grant"||m.action==="release"){
+      if(m.holder===myId&&(pttHeld||openMic)){setFloor(myId,priority,m.queue);chime(true);}
+      else setFloor(m.holder||null,m.holder?(peers.get(m.holder)?.priority||m.priority||0):0,m.queue);
+    }
+    applyMic();return;}
   if(m.t==="group"){addGroupItem(m);upsertPeer(m,now);return;}
+  if(m.t==="data"){addDataItem(m);upsertPeer(m,now);return;}
+  if(m.t==="video"){const p=upsertPeer(m,now);p.videoOn=!!m.on;renderRoster();return;}
   const isNew=!peers.has(m.from);
   if(isNew&&peers.size>=11){setStatus("Channel full (12 riders).");return;}
   const peer=upsertPeer(m,now);
   if(m.t==="hello"||m.t==="state"){
-    if(myId<m.from&&(!peer.pc||["failed","disconnected","closed"].includes(peer.pc.connectionState)||isNew)){
-      await offerTo(m.from,false);
+    if(m.t==="hello"&&isNew){ // affiliation / late-join sync
+      send({t:"state",to:m.from});
+      if(floorHolder)send({t:"floor",action:"grant",holder:floorHolder,queue:floorQueue,to:m.from});
+      for(const g of groupItems.slice(0,5))send({t:"group",kind:g.kindRaw,text:g.text,to:m.from});
     }
+    if(myId<m.from&&(!peer.pc||["failed","disconnected","closed"].includes(peer.pc.connectionState)||isNew))
+      await offerTo(m.from,false);
   }else if(m.t==="offer"&&m.sdp){
     const p=ensurePc(m.from);
     try{
       if(p.pc.signalingState!=="stable"){try{await p.pc.setLocalDescription({type:"rollback"});}catch(e){}}
-      await p.pc.setRemoteDescription({type:"offer",sdp:m.sdp});
-      await flushIce(p);
+      await p.pc.setRemoteDescription({type:"offer",sdp:m.sdp});await flushIce(p);
       const ans=await p.pc.createAnswer();await p.pc.setLocalDescription(ans);
       send({t:"answer",to:m.from,sdp:ans.sdp});
     }catch(e){console.warn("offer",e);}
   }else if(m.t==="answer"&&m.sdp){
     const p=peers.get(m.from);if(p&&p.pc&&p.pc.signalingState==="have-local-offer"){
-      try{await p.pc.setRemoteDescription({type:"answer",sdp:m.sdp});await flushIce(p);}catch(e){console.warn("answer",e);}}
+      try{await p.pc.setRemoteDescription({type:"answer",sdp:m.sdp});await flushIce(p);}catch(e){}}
   }else if(m.t==="ice"&&m.cand){
     const p=peers.get(m.from);if(!p)return;
     if(p.pc&&p.pc.remoteDescription){try{await p.pc.addIceCandidate(m.cand);}catch(e){}}
     else p.iceQueue.push(m.cand);
   }
-  renderRoster();
-}
+  renderRoster();}
 function upsertPeer(m,now){let p=peers.get(m.from);
-  if(!p){p={pc:null,name:m.name||"Rider",role:m.role||"rider",talking:false,openMic:false,last:now,iceQueue:[],audio:null};peers.set(m.from,p);}
-  p.name=m.name||p.name;p.role=m.role||p.role;p.last=now;
-  if(typeof m.talking==="boolean")p.talking=m.talking;
+  if(!p){p={pc:null,name:m.name||"Rider",role:m.role||"rider",priority:m.priority||0,talking:false,
+    openMic:false,videoOn:false,qos:"",last:now,iceQueue:[],audio:null,video:null};peers.set(m.from,p);}
+  p.name=m.name||p.name;p.role=m.role||p.role;p.priority=m.priority??p.priority;p.last=now;
+  if(typeof m.talking==="boolean")p.talking=m.talking&&(!m.privateTo||m.privateTo===myId);
   if(typeof m.openMic==="boolean")p.openMic=m.openMic;
   return p;}
 function ensurePc(id){const p=peers.get(id)||upsertPeer({from:id},Date.now());
   if(p.pc&&p.pc.connectionState!=="closed")return p;
   const pc=new RTCPeerConnection({iceServers:ICE,iceCandidatePoolSize:4});p.pc=pc;
-  if(localStream)localStream.getAudioTracks().forEach(t=>pc.addTrack(t,localStream));
-  else pc.addTransceiver("audio",{direction:"recvonly"});
+  if(localStream)localStream.getAudioTracks().forEach(t=>{const s=pc.addTrack(t,localStream);s._audio=true;
+    try{const pr=s.getParameters();pr.encodings=[{maxBitrate:32000}];s.setParameters(pr);}catch(e){}});
+  else{const tr=pc.addTransceiver("audio",{direction:"recvonly"});tr.sender._audio=true;}
+  if(videoStream)videoStream.getVideoTracks().forEach(t=>pc.addTrack(t,videoStream));
+  pc.onnegotiationneeded=async()=>{if(myId<id&&joined)await offerTo(id,false);};
   pc.onicecandidate=e=>{if(e.candidate)send({t:"ice",to:id,cand:e.candidate.toJSON?e.candidate.toJSON():e.candidate});};
-  pc.ontrack=e=>{let a=p.audio;
+  pc.ontrack=e=>{
+    if(e.track.kind==="video"){let v=p.video;
+      if(!v){v=document.createElement("video");v.autoplay=true;v.playsInline=true;v.muted=true;
+        v.title=p.name;$("videos").appendChild(v);p.video=v;}
+      v.srcObject=e.streams[0]||new MediaStream([e.track]);v.play().catch(()=>{});return;}
+    let a=p.audio;
     if(!a){a=document.createElement("audio");a.autoplay=true;a.playsInline=true;$("audios").appendChild(a);p.audio=a;}
     a.srcObject=e.streams[0]||new MediaStream([e.track]);a.play().catch(()=>{});};
   pc.onconnectionstatechange=()=>{renderRoster();
@@ -202,25 +309,45 @@ function ensurePc(id){const p=peers.get(id)||upsertPeer({from:id},Date.now());
 async function flushIce(p){const q=p.iceQueue.splice(0);
   for(const c of q){try{await p.pc.addIceCandidate(c);}catch(e){}}}
 async function offerTo(id,restart){const p=ensurePc(id);
-  try{const offer=await p.pc.createOffer(restart?{iceRestart:true}:{offerToReceiveAudio:true});
-    await p.pc.setLocalDescription(offer);
-    send({t:"offer",to:id,sdp:offer.sdp});}catch(e){console.warn("offerTo",e);}}
+  if(p.pc.signalingState!=="stable"&&!restart)return;
+  try{const offer=await p.pc.createOffer(restart?{iceRestart:true}:{offerToReceiveAudio:true,offerToReceiveVideo:true});
+    await p.pc.setLocalDescription(offer);send({t:"offer",to:id,sdp:offer.sdp});}catch(e){console.warn("offerTo",e);}}
 function restartAllIce(){for(const id of peers.keys())if(myId<id)offerTo(id,true);}
 function removePeer(id){const p=peers.get(id);if(!p)return;
   try{if(p.pc)p.pc.close();}catch(e){}
-  if(p.audio)p.audio.remove();peers.delete(id);renderRoster();}
+  if(p.audio)p.audio.remove();if(p.video)p.video.remove();
+  if(privateTo===id)privateTo=null;
+  peers.delete(id);renderRoster();}
+async function pollQos(){for(const p of peers.values()){if(!p.pc)continue;
+  try{const stats=await p.pc.getStats();let rtt=null,loss=null;
+    stats.forEach(r=>{if(r.type==="candidate-pair"&&r.state==="succeeded"&&r.currentRoundTripTime!=null)rtt=r.currentRoundTripTime;
+      if(r.type==="inbound-rtp"&&r.kind==="audio"&&r.packetsReceived>0)loss=r.packetsLost/(r.packetsReceived+r.packetsLost);});
+    p.qos=rtt==null?"":(rtt<0.15&&(!loss||loss<0.02)?"QoS good":rtt<0.4?"QoS ok":"QoS poor");
+  }catch(e){}}
+  renderRoster();}
 function renderRoster(){const el=$("roster");if(!el)return;
   $("count").textContent=String(peers.size+1);
-  let html='<div class="rider'+(talkingNow()?" talking":"")+'"><span><span class="dot on"></span><b>'+esc(myName)+'</b> (you'+(role!=="rider"?" · "+esc(role):"")+')</span><span class="small">'+(talkingNow()?"talking":openMic?"open mic":"")+'</span></div>';
-  for(const p of peers.values()){
+  let html='<div class="rider'+(talkingNow()?" talking":"")+'"><span><span class="dot on"></span><b>'+esc(myName)+'</b> (you · '+esc(role)+')</span><span class="small">'+(talkingNow()?"talking":openMic?"open mic":floorMine()?"floor":"")+'</span></div>';
+  for(const[id,p]of peers){
     const st=p.pc?p.pc.connectionState:"joining";
-    html+='<div class="rider'+(p.talking?" talking":"")+'"><span><span class="dot'+(st==="connected"?" on":"")+'"></span><b>'+esc(p.name)+'</b>'+(p.role&&p.role!=="rider"?" · "+esc(p.role):"")+'</span><span class="small">'+(p.talking?"talking":st)+'</span></div>';}
-  el.innerHTML=html;}
+    html+='<div class="rider'+(p.talking?" talking":"")+(privateTo===id?" private":"")+'" data-peer="'+esc(id)+'"><span><span class="dot'+(st==="connected"?" on":"")+'"></span><b>'+esc(p.name)+'</b> · '+esc(p.role||"rider")+(p.priority===2?" · EMG":p.priority===1?" · high":"")+(p.videoOn?" · 🎥":"")+'</span><span class="small">'+(privateTo===id?"private · ":"")+(p.talking?"talking":st)+(p.qos?" · "+p.qos:"")+'</span></div>';}
+  el.innerHTML=html;
+  el.querySelectorAll("[data-peer]").forEach(row=>row.onclick=()=>{
+    const id=row.getAttribute("data-peer");
+    privateTo=privateTo===id?null:id;
+    setStatus(privateTo?"Private call: <b>"+esc(peers.get(id)?.name||"rider")+"</b> — hold PTT. Tap again for group.":"Group call.");
+    applyMic();sendState();});}
 function addGroupItem(m){const kind=m.kind==="hazard"?"⚠ Hazard":"■ Stop";
-  groupItems.unshift({kind,text:m.text||"",name:m.name||"Rider",ts:m.ts||Date.now()});
+  groupItems.unshift({kind,kindRaw:m.kind||"stop",text:m.text||"",name:m.name||"Rider",ts:m.ts||Date.now()});
   $("groupLog").innerHTML=groupItems.slice(0,30).map(g=>
     "<div><b>"+esc(g.kind)+"</b> "+esc(g.text)+'<br><span class="small">'+esc(g.name)+" · "+new Date(g.ts).toLocaleTimeString()+"</span></div>").join("");
   if(window.AndroidTalk&&AndroidTalk.onGroup)try{AndroidTalk.onGroup(m.kind||"stop",m.text||"",m.name||"");}catch(e){}}
+function addDataItem(m){dataItems.unshift(m);
+  $("dataLog").innerHTML=dataItems.slice(0,30).map(g=>{
+    let body=esc(g.text||"");
+    if(g.kind==="location"&&g.lat!=null)body='<a href="https://www.google.com/maps?q='+g.lat+','+g.lon+'" style="color:#7dd3fc">📍 Location '+Number(g.lat).toFixed(5)+", "+Number(g.lon).toFixed(5)+"</a>";
+    if(g.kind==="photo"&&g.photo)body=esc(g.text||"Photo")+'<br><img src="'+g.photo+'">';
+    return "<div><b>"+esc(g.name||"Rider")+"</b> "+body+'<br><span class="small">'+new Date(g.ts||Date.now()).toLocaleTimeString()+"</span></div>";}).join("");}
 /* ---- join / leave ---- */
 async function acquireMic(){if(localStream)return true;
   try{localStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
@@ -228,27 +355,50 @@ async function acquireMic(){if(localStream)return true;
   catch(e){setStatus("Mic not allowed — you can listen, but not talk. Allow microphone and rejoin.");return false;}}
 async function join(c){c=normalizeCode(c);
   if(!validCode(c)){setStatus("Enter a 4–8 character code (letters/numbers).");return;}
-  code=c;myName=($("name").value.trim()||"Rider").slice(0,24);role=$("role").value||"rider";
-  $("code").value=code;key=await deriveKey(code);joined=true;brokerIdx=0;reconnectMs=1000;
+  if(joined&&code!==c)await leave();
+  code=c;myName=($("name").value.trim()||"Rider").slice(0,24);
+  role=$("role").value||"rider";priority=Number($("priority").value||0);
+  $("code").value=code;key=await deriveKey(code);
+  topic="tt-talk/v2/"+await shaHex("tt-talk-topic-v2:"+code);
+  joined=true;brokerIdx=0;reconnectMs=1000;privateTo=null;setFloor(null,0,[]);
   await acquireMic();
-  $("joinCard").classList.add("hidden");$("talkCard").classList.remove("hidden");
+  $("joinCard").classList.add("hidden");$("talkCard").classList.remove("hidden");$("dataCard").classList.remove("hidden");
   if(mode==="group")$("groupCard").classList.remove("hidden");
   applyMic();renderRoster();connectMqtt();
   clearInterval(helloTimer);helloTimer=setInterval(sendHello,5000);
   clearInterval(expireTimer);expireTimer=setInterval(()=>{const now=Date.now();
-    for(const[id,p]of[...peers])if(now-p.last>16000)removePeer(id);},2000);
+    for(const[id,p]of[...peers])if(now-p.last>16000){if(floorHolder===id)setFloor(null,0,[]);removePeer(id);}
+    pollQos();},4000);
   if(window.AndroidTalk&&AndroidTalk.onJoined)try{AndroidTalk.onJoined(code,myName,role);}catch(e){}}
-async function leave(){if(joined)await send({t:"bye"});
+async function leave(){if(joined){if(floorMine())releaseFloor();await send({t:"bye"});}
   joined=false;clearInterval(helloTimer);clearInterval(expireTimer);clearInterval(pingTimer);
+  clearTimeout(reconnectTimer);reconnectTimer=null;connecting=false;
   for(const id of[...peers.keys()])removePeer(id);
   if(ws){try{ws.close();}catch(e){}ws=null;}
-  pttHeld=false;openMic=false;muted=false;applyMic();syncToggles();
-  $("talkCard").classList.add("hidden");$("groupCard").classList.add("hidden");$("joinCard").classList.remove("hidden");
-  setStatus("Left channel "+esc(code)+".");
+  if(videoOn)await toggleVideo(false);
+  pttHeld=false;openMic=false;muted=false;privateTo=null;setFloor(null,0,[]);applyMic();syncToggles();
+  $("talkCard").classList.add("hidden");$("dataCard").classList.add("hidden");
+  $("groupCard").classList.add("hidden");$("joinCard").classList.remove("hidden");
+  $("banner").style.display="none";setStatus("Left channel "+esc(code)+".");
   if(window.AndroidTalk&&AndroidTalk.onLeave)try{AndroidTalk.onLeave();}catch(e){}}
 function syncToggles(){$("openMicBtn").textContent="Open mic: "+(openMic?"ON":"OFF");
   $("openMicBtn").classList.toggle("on",openMic);
-  $("muteBtn").textContent="Mute: "+(muted?"ON":"OFF");$("muteBtn").classList.toggle("on",muted);}
+  $("muteBtn").textContent="Mute: "+(muted?"ON":"OFF");$("muteBtn").classList.toggle("on",muted);
+  $("videoBtn").textContent="Video: "+(videoOn?"ON":"OFF");$("videoBtn").classList.toggle("on",videoOn);}
+async function toggleVideo(force){
+  const want=force!==undefined?force:!videoOn;
+  if(want&&!videoStream){
+    try{videoStream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:640},height:{ideal:480},facingMode:"user"},audio:false});}
+    catch(e){setStatus("Camera not allowed.");return;}
+    let v=document.getElementById("selfVideo");
+    if(!v){v=document.createElement("video");v.id="selfVideo";v.autoplay=true;v.playsInline=true;v.muted=true;$("videos").prepend(v);}
+    v.srcObject=videoStream;
+    for(const[id,p]of peers)if(p.pc){videoStream.getVideoTracks().forEach(t=>p.pc.addTrack(t,videoStream));
+      if(myId<id)offerTo(id,false);else send({t:"video",on:true,to:id});}
+  }
+  if(!want&&videoStream){videoStream.getTracks().forEach(t=>t.stop());videoStream=null;
+    const v=document.getElementById("selfVideo");if(v)v.remove();}
+  videoOn=want;syncToggles();send({t:"video",on:videoOn});}
 /* ---- UI wiring ---- */
 $("createBtn").onclick=()=>{const c=genCode();$("code").value=c;join(c);};
 $("joinBtn").onclick=()=>join($("code").value);
@@ -260,27 +410,68 @@ $("shareBtn").onclick=()=>{const text="Join my ThrottleTrail "+(mode==="group"?"
 $("copyBtn").onclick=()=>{if(window.AndroidTalk&&AndroidTalk.copy)AndroidTalk.copy(code);
   else if(navigator.clipboard)navigator.clipboard.writeText(code);setStatus("Code <b>"+esc(code)+"</b> copied.");};
 const ptt=$("ptt");
-function pttDown(e){e.preventDefault();if(muted)return;pttHeld=true;chime(true);applyMic();sendState();}
-function pttUp(e){e.preventDefault();if(!pttHeld)return;pttHeld=false;chime(false);applyMic();sendState();}
+function pttDown(e){e.preventDefault();if(muted||pttHeld)return;pttHeld=true;
+  if(requestFloor()){applyMic();sendState();}else applyMic();}
+function pttUp(e){e.preventDefault();if(!pttHeld)return;pttHeld=false;
+  if(floorMine()&&!openMic)releaseFloor();applyMic();sendState();}
 ptt.addEventListener("pointerdown",pttDown);ptt.addEventListener("pointerup",pttUp);
 ptt.addEventListener("pointercancel",pttUp);ptt.addEventListener("pointerleave",pttUp);
 ptt.addEventListener("contextmenu",e=>e.preventDefault());
-$("openMicBtn").onclick=()=>{openMic=!openMic;syncToggles();applyMic();sendState();};
-$("muteBtn").onclick=()=>{muted=!muted;if(muted)pttHeld=false;syncToggles();applyMic();sendState();};
+$("openMicBtn").onclick=()=>{openMic=!openMic;
+  if(openMic)requestFloor();else if(floorMine()&&!pttHeld)releaseFloor();
+  syncToggles();applyMic();sendState();};
+$("muteBtn").onclick=()=>{muted=!muted;if(muted){pttHeld=false;if(floorMine())releaseFloor();}
+  syncToggles();applyMic();sendState();};
+$("videoBtn").onclick=()=>toggleVideo();
+$("emgBtn").onclick=()=>{priority=2;$("priority").value="2";emergencyUntil=Date.now()+60000;
+  const m={t:"emergency",text:"Emergency — need help / stop safely"};
+  send(m);addDataItem({name:myName,text:"🚨 Emergency broadcast sent",ts:Date.now()});
+  requestFloor();applyMic();sendState();};
+$("sendDataBtn").onclick=()=>{const text=$("dataText").value.trim();if(!text)return;
+  const m={t:"data",kind:"text",text};send(m);
+  addDataItem(Object.assign({name:myName,ts:Date.now()},m));$("dataText").value="";};
+document.querySelectorAll("[data-status]").forEach(b=>b.onclick=()=>{
+  const m={t:"data",kind:"status",text:b.getAttribute("data-status")};send(m);
+  addDataItem(Object.assign({name:myName,ts:Date.now()},m));});
+$("locBtn").onclick=()=>{if(!navigator.geolocation){setStatus("Location not available.");return;}
+  navigator.geolocation.getCurrentPosition(pos=>{
+    const m={t:"data",kind:"location",lat:pos.coords.latitude,lon:pos.coords.longitude,text:"Location"};
+    send(m);addDataItem(Object.assign({name:myName,ts:Date.now()},m));
+  },()=>setStatus("Location permission denied."),{enableHighAccuracy:true,timeout:10000});};
+$("photoIn").onchange=()=>{const f=$("photoIn").files[0];if(!f)return;
+  const img=new Image();img.onload=()=>{const c=document.createElement("canvas");
+    const scale=Math.min(1,640/img.width);c.width=img.width*scale;c.height=img.height*scale;
+    c.getContext("2d").drawImage(img,0,0,c.width,c.height);
+    const photo=c.toDataURL("image/jpeg",0.55);
+    if(photo.length>160000){setStatus("Photo too large to send.");return;}
+    const m={t:"data",kind:"photo",text:f.name,photo};send(m);
+    addDataItem(Object.assign({name:myName,ts:Date.now()},m));};
+  img.src=URL.createObjectURL(f);};
 $("stopBtn").onclick=()=>broadcastGroup("stop");
 $("hazardBtn").onclick=()=>broadcastGroup("hazard");
 function broadcastGroup(kind){const text=$("groupText").value.trim();if(!text)return;
   const m={t:"group",kind,text};send(m);
   addGroupItem(Object.assign({name:myName,ts:Date.now()},m));$("groupText").value="";}
-window.addEventListener("online",()=>{if(!joined)return;
-  if(!ws||ws.readyState>1)connectMqtt();restartAllIce();sendHello();});
-document.addEventListener("visibilitychange",()=>{if(!document.hidden&&joined){sendHello();
-  if(!ws||ws.readyState>1)connectMqtt();}});
-/* native / Space config */
+window.addEventListener("online",()=>{if(!joined)return;connectMqtt();restartAllIce();sendHello();});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&joined){sendHello();connectMqtt();}});
 if(CONFIG){mode=CONFIG.mode||"talk";
-  if(mode==="group"){$("title").textContent="Group Ride Live";$("roleWrap").classList.remove("hidden");}
+  if(mode==="group"){$("title").textContent="Group Ride Live";}
   if(CONFIG.name)$("name").value=CONFIG.name;
   if(CONFIG.role)$("role").value=CONFIG.role;
   if(CONFIG.code){$("code").value=normalizeCode(CONFIG.code);if(CONFIG.autoJoin!==false)join(CONFIG.code);}}
-window.TTTalk={join,leave,normalizeCode,genCode,myId:()=>myId,code:()=>code};
+window.TTTalk={join,leave,normalizeCode,genCode,myId:()=>myId,code:()=>code,version:2,
+  externalPtt(down){if(!joined)return false;
+    if(down){if(muted||pttHeld)return true;pttHeld=true;
+      if(requestFloor()){applyMic();sendState();}else applyMic();}
+    else{if(!pttHeld)return true;pttHeld=false;
+      if(floorMine()&&!openMic)releaseFloor();applyMic();sendState();}
+    return true;},
+  preset(text,emergency){if(!joined)return false;
+    if(emergency){priority=2;$("priority").value="2";emergencyUntil=Date.now()+60000;
+      send({t:"emergency",text});addDataItem({name:myName,text:"🚨 "+text,ts:Date.now()});
+      requestFloor();applyMic();sendState();}
+    else{const m={t:"data",kind:"status",text};send(m);
+      addDataItem(Object.assign({name:myName,ts:Date.now()},m));}
+    return true;},
+  joined:()=>joined};
 </script></body></html>
