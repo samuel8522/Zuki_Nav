@@ -30,6 +30,9 @@ object FrmcsTargets {
     /** Roadmap 1: session setup access target. */
     const val SESSION_SETUP_MS = 1000L
 
+    /** Hard budget: total setup must stay well under 3 s even cold. */
+    const val SESSION_SETUP_BUDGET_MS = 3000L
+
     /** Roadmap 2: floor request -> grant target. */
     const val FLOOR_GRANT_MS = 150L
 
@@ -51,9 +54,31 @@ data class TalkKpi(
     val pttToFloorMs: Long? = null,
     val floorRetries: Int = 0,
     val networkMode: String = "online",
+    /** Setup breakdown (talk.html mirrors these): pre-auth wait, media
+     *  standby adoption, ICE pre-gather, and warm-path hit flags. */
+    val authMs: Long? = null,
+    val mediaMs: Long? = null,
+    val icePreGatherMs: Long? = null,
+    val signalingPrewarmed: Boolean = false,
+    val preauthenticated: Boolean = false,
+    val mediaStandbyReady: Boolean = false,
 ) {
     fun setupWithinTarget(): Boolean? =
         joinToLiveMs?.let { it < FrmcsTargets.SESSION_SETUP_MS }
+
+    fun setupWithinBudget(): Boolean? =
+        joinToLiveMs?.let { it < FrmcsTargets.SESSION_SETUP_BUDGET_MS }
+
+    fun breakdown(): String = listOfNotNull(
+        if (preauthenticated) "auth pre-derived" else authMs?.let { "auth ${it}ms" },
+        if (signalingPrewarmed) "signaling prewarmed" else null,
+        if (mediaStandbyReady) "media standby ready" else mediaMs?.let { "media ${it}ms" },
+        icePreGatherMs?.let { "ice pre-gather ${it}ms" },
+        joinToLiveMs?.let {
+            "total ${it}ms/${FrmcsTargets.SESSION_SETUP_BUDGET_MS}ms budget · " +
+                "${FrmcsTargets.SESSION_SETUP_MS}ms target"
+        },
+    ).joinToString(" · ")
 
     fun floorWithinTarget(): Boolean? =
         pttToFloorMs?.let { it < FrmcsTargets.FLOOR_GRANT_MS }
@@ -229,4 +254,37 @@ object NetworkFallback {
         cellular -> TalkNetworkMode.LAN_ONLY
         else -> TalkNetworkMode.OFFLINE
     }
+}
+
+/**
+ * Session-setup acceleration (SIP/IMS equivalent, no IMS core): keep a
+ * persistent warm signaling session between calls (unsubscribe on leave,
+ * ping keepalive, rejoin = subscribe-only), pre-derive channel auth/key
+ * material before Join is tapped, and pre-establish media paths (standby
+ * peer connections with ICE candidate pre-gather, adopted by the first
+ * real peer). Pure budget logic, unit-tested; talk.html implements it.
+ * Cold setup must stay well under [FrmcsTargets.SESSION_SETUP_BUDGET_MS];
+ * warm setup aims at [FrmcsTargets.SESSION_SETUP_MS].
+ */
+object SetupBudget {
+    /** Worst-case cold join estimate from measured stage costs. */
+    fun estimateMs(
+        authMs: Long,
+        signalingMs: Long,
+        subscribeMs: Long,
+        mediaMs: Long,
+        preauthenticated: Boolean,
+        signalingPrewarmed: Boolean,
+        mediaStandbyReady: Boolean,
+    ): Long =
+        (if (preauthenticated) 0 else authMs) +
+            (if (signalingPrewarmed) 0 else signalingMs) +
+            subscribeMs +
+            (if (mediaStandbyReady) 0 else mediaMs)
+
+    fun withinBudget(totalMs: Long): Boolean =
+        totalMs < FrmcsTargets.SESSION_SETUP_BUDGET_MS
+
+    fun withinTarget(totalMs: Long): Boolean =
+        totalMs < FrmcsTargets.SESSION_SETUP_MS
 }

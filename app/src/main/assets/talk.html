@@ -119,16 +119,21 @@ let privateTo=null,floorHolder=null,floorPriority=0,floorQueue=[],floorTimer=nul
 /* FRMCS optimization KPIs (consumer equivalents, see docs/FRMCS-OPTIMIZATION.md):
    setup target <1000ms, floor grant target <150ms, T100/T101 retry 40/50ms. */
 const kpi={joinStart:0,liveMs:null,pttDownAt:0,floorMs:null,retries:0,mode:"online",
-  keyMs:null,wsMs:null,connackMs:null,micMs:null,broker:"",warmHit:false,lan:false};
+  keyMs:null,wsMs:null,connackMs:null,micMs:null,broker:"",warmHit:false,lan:false,
+  authMs:null,preauth:false,mediaMs:null,iceMs:null,iceCands:0,mediaWarm:false};
 let floorRetryTimer=null,floorRetryAttempt=0,lastFloorSend=null;
 function renderKpi(){const el=$("kpi");if(!el)return;
   el.textContent="KPI setup "+(kpi.liveMs==null?"—":kpi.liveMs+"ms")+"/1000ms · floor "+
     (kpi.floorMs==null?"—":kpi.floorMs+"ms")+"/150ms · retries "+kpi.retries+" · "+kpi.mode;
   const el2=$("kpi2");
   if(el2){const part=(label,v)=>v==null?"":label+" "+v+"ms";
-    el2.textContent=["join breakdown:",part("key",kpi.keyMs),
+    el2.textContent=["join breakdown:",kpi.preauth?"auth pre-derived":part("auth",kpi.authMs),
+      part("key",kpi.keyMs),
       kpi.warmHit?"signaling prewarmed":part("socket",kpi.wsMs),
       part("connack",kpi.connackMs),part("mic",kpi.micMs),
+      kpi.mediaWarm?"media standby ready":part("media",kpi.mediaMs),
+      kpi.iceMs==null?"":"ice pre-gather "+kpi.iceMs+"ms/"+kpi.iceCands+" cand",
+      kpi.liveMs==null?"":"total "+kpi.liveMs+"ms/3000ms budget · 1000ms target",
       kpi.broker?"via "+kpi.broker:"",kpi.lan?"LAN on":""].filter(Boolean).join(" · ");}
   renderCodec();
   if(window.AndroidTalk&&AndroidTalk.onKpi)try{AndroidTalk.onKpi(el.textContent+" · "+codecLine());}catch(e){}}
@@ -176,6 +181,17 @@ async function shaHex(s){const d=new Uint8Array(await crypto.subtle.digest("SHA-
   return [...d].map(b=>b.toString(16).padStart(2,"0")).join("");}
 async function deriveKey(c){const d=await crypto.subtle.digest("SHA-256",new TextEncoder().encode("tt-talk-key-v2:"+c));
   return crypto.subtle.importKey("raw",d,{name:"AES-GCM"},false,["encrypt","decrypt"]);}
+ /* Pre-authentication equivalent (no IMS/AKA): channel key + hashed topic
+   are derived before Join is tapped — while the code is typed, on Create,
+   and for the last used code — and cached in memory only (never stored).
+   Join then spends ~0ms on auth/key derivation. */
+const authCache=new Map();
+function prederiveAuth(c){c=normalizeCode(c);if(!validCode(c))return null;
+  if(!authCache.has(c)){
+    if(authCache.size>=4)authCache.delete(authCache.keys().next().value);
+    authCache.set(c,Promise.all([deriveKey(c),shaHex("tt-talk-topic-v2:"+c)])
+      .then(([k,hash])=>({key:k,hash,readyAt:Date.now()})));}
+  return authCache.get(c);}
 /* Concrete deterministic test values (Sammy-authorized own group):
    derived from the channel topic hash, identical on every rider phone
    with the same code. Labelled test/LAN — NOT operator-provisioned
@@ -210,6 +226,8 @@ function encStr(s){const b=new TextEncoder().encode(s);return [(b.length>>8)&255
 function packet(type,body){return new Uint8Array([type,...encLen(body.length),...body]);}
 function mqttConnectPacket(sock){sock.send(packet(0x10,[...encStr("MQTT"),4,0x02,0,60,...encStr("tt-"+myId)]));}
 function mqttSubscribe(t){if(ws&&ws.readyState===1)ws.send(packet(0x82,[0,1,...encStr(t),0]));}
+function mqttUnsubscribe(sock,t){if(sock&&sock.readyState===1&&t)
+  try{sock.send(packet(0xA2,[0,2,...encStr(t)]));}catch(e){}}
 function mqttPublish(t,payload){if(!ws||ws.readyState!==1)return;
   ws.send(packet(0x30,[...encStr(t),...new TextEncoder().encode(payload)]));}
 function parsePackets(buf){const out=[];let off=0;
@@ -458,17 +476,64 @@ function upsertPeer(m,now){let p=peers.get(m.from);
   if(typeof m.talking==="boolean")p.talking=m.talking&&(!m.privateTo||m.privateTo===myId);
   if(typeof m.openMic==="boolean")p.openMic=m.openMic;
   return p;}
+/* Pre-established media path: a small pool of standby peer connections
+   created before any peer appears, each with an audio transceiver and ICE
+   candidate pre-gather already running (offer set locally), so the first
+   real peer adopts a warm transport instead of cold-starting ICE. Pool is
+   replenished after adoption and refreshed on network change / age >60s
+   (stale candidates are dropped, never reused blindly). */
+const standbyPool=[];let standbyBuilding=0;
+function newPc(){return new RTCPeerConnection({iceServers:ICE,iceCandidatePoolSize:8,
+  bundlePolicy:"max-bundle",rtcpMuxPolicy:"require"});}
+async function buildStandbyPc(){
+  if(standbyPool.length+standbyBuilding>=2||document.hidden)return;
+  standbyBuilding++;const t0=Date.now();
+  try{const pc=newPc();
+    const tr=pc.addTransceiver("audio",{direction:"recvonly"});tr.sender._audio=true;
+    preferOpus(pc);
+    let cands=0;const gathered=new Promise(res=>{
+      const done=()=>res(cands);
+      pc.onicecandidate=e=>{if(e.candidate)cands++;else done();};
+      setTimeout(done,2500);});
+    const offer=await pc.createOffer({offerToReceiveAudio:true});
+    await pc.setLocalDescription({type:offer.type,sdp:mungeOpusSdp(offer.sdp)});
+    const n=await gathered;
+    if(pc.connectionState==="closed"){return;}
+    standbyPool.push({pc,builtAt:Date.now(),cands:n,gatherMs:Date.now()-t0});
+    kpi.iceMs=Date.now()-t0;kpi.iceCands=n;kpi.mediaWarm=true;renderKpi();
+  }catch(e){}finally{standbyBuilding--;}}
+function prewarmMedia(){buildStandbyPc();setTimeout(buildStandbyPc,300);}
+function takeStandbyPc(){
+  while(standbyPool.length){
+    const s=standbyPool.shift();
+    if(s.pc.connectionState!=="closed"&&Date.now()-s.builtAt<60000){
+      kpi.mediaWarm=true;kpi.iceMs=s.gatherMs;kpi.iceCands=s.cands;
+      setTimeout(buildStandbyPc,500);return s.pc;}
+    try{s.pc.close();}catch(e){}}
+  kpi.mediaWarm=false;setTimeout(buildStandbyPc,500);return null;}
 function ensurePc(id){const p=peers.get(id)||upsertPeer({from:id},Date.now());
   if(p.pc&&p.pc.connectionState!=="closed")return p;
-  /* Pre-allocated media sockets / minimized probing: larger ICE pool,
-     max-bundle + rtcp-mux so audio/video/control share one transport. */
-  const pc=new RTCPeerConnection({iceServers:ICE,iceCandidatePoolSize:8,
-    bundlePolicy:"max-bundle",rtcpMuxPolicy:"require"});p.pc=pc;
-  if(localStream)localStream.getAudioTracks().forEach(t=>{const s=pc.addTrack(t,localStream);s._audio=true;
+  const mediaT0=Date.now();
+  const adopted=takeStandbyPc();
+  const pc=adopted||newPc();p.pc=pc;
+  if(adopted){
+    /* Warm transport: reuse the pre-gathered audio transceiver. */
+    const track=localStream?localStream.getAudioTracks()[0]:null;
+    const tr=pc.getTransceivers().find(t=>t.receiver&&t.receiver.track&&t.receiver.track.kind==="audio");
+    if(tr){tr.sender._audio=true;
+      try{tr.direction=track?"sendrecv":"recvonly";}catch(e){}
+      if(track)tr.sender.replaceTrack(track).catch(()=>{});
+      try{const pr=tr.sender.getParameters();
+        pr.encodings=[{maxBitrate:CODEC.maxBitrate,priority:"high",networkPriority:"high"}];
+        tr.sender.setParameters(pr);}catch(e){}}
+    else if(track){const s=pc.addTrack(track,localStream);s._audio=true;}
+  }
+  else if(localStream)localStream.getAudioTracks().forEach(t=>{const s=pc.addTrack(t,localStream);s._audio=true;
     try{const pr=s.getParameters();
       pr.encodings=[{maxBitrate:CODEC.maxBitrate,priority:"high",networkPriority:"high"}];
       s.setParameters(pr);}catch(e){}});
   else{const tr=pc.addTransceiver("audio",{direction:"recvonly"});tr.sender._audio=true;}
+  kpi.mediaMs=Date.now()-mediaT0;
   preferOpus(pc);
   /* Low-latency jitter target 20-60ms where the browser supports it. */
   pc.getReceivers().forEach(r=>{try{
@@ -493,7 +558,10 @@ function ensurePc(id){const p=peers.get(id)||upsertPeer({from:id},Date.now());
 async function flushIce(p){const q=p.iceQueue.splice(0);
   for(const c of q){try{await p.pc.addIceCandidate(c);}catch(e){}}}
 async function offerTo(id,restart){const p=ensurePc(id);
-  if(p.pc.signalingState!=="stable"&&!restart)return;
+  /* Adopted standby PC sits in have-local-offer with no remote yet:
+     creating the real offer replaces the standby offer on the warm
+     transport (ICE candidates already gathered). */
+  if(p.pc.signalingState!=="stable"&&!restart&&p.pc.remoteDescription)return;
   try{const offer=await p.pc.createOffer(restart?{iceRestart:true}:{offerToReceiveAudio:true,offerToReceiveVideo:true});
     const sdp=mungeOpusSdp(offer.sdp);
     await p.pc.setLocalDescription({type:offer.type,sdp});send({t:"offer",to:id,privateTo:id,sdp});}catch(e){console.warn("offerTo",e);}}
@@ -538,7 +606,10 @@ function addDataItem(m){dataItems.unshift(m);
 /* Standby prewarm (Oboe-stream equivalent): mic track pre-acquired and
    held disabled, AudioContext created, so PTT key-down has no warm-up. */
 let standbyReady=false;
-async function prewarmStandby(){if(standbyReady)return;
+async function prewarmStandby(){
+  prewarmMedia();
+  const last=normalizeCode($("code").value);if(validCode(last))prederiveAuth(last);
+  if(standbyReady)return;
   try{const C=window.AudioContext||window.webkitAudioContext;
     if(C&&!chime.ctx)chime.ctx=new C();}catch(e){}
   if(await acquireMic())standbyReady=true;}
@@ -554,7 +625,8 @@ async function join(c){const tapAt=Date.now();c=normalizeCode(c);
   $("code").value=code;
   joined=true;reconnectMs=300;privateTo=null;setFloor(null,0,[]);
   Object.assign(kpi,{joinStart:tapAt,liveMs:null,floorMs:null,retries:0,
-    keyMs:null,wsMs:null,connackMs:null,micMs:null,broker:"",warmHit:false});
+    keyMs:null,wsMs:null,connackMs:null,micMs:null,broker:"",warmHit:false,
+    authMs:null,preauth:authCache.has(code),mediaMs:null});
   $("joinCard").classList.add("hidden");$("talkCard").classList.remove("hidden");$("dataCard").classList.remove("hidden");
   if(mode==="group")$("groupCard").classList.remove("hidden");
   setStatus("Joining channel <b>"+esc(code)+"</b>…");
@@ -562,11 +634,14 @@ async function join(c){const tapAt=Date.now();c=normalizeCode(c);
   const micStart=Date.now();
   acquireMic().then(ok=>{kpi.micMs=Date.now()-micStart;renderKpi();
     if(ok){applyMic();renderRoster();if(wsLive)sendState();}});
-  /* Key + topic hash in parallel; signaling socket is already warm or
-     racing, so subscribe is the only remaining step. */
-  const [k,hash]=await Promise.all([deriveKey(code),
-    shaHex("tt-talk-topic-v2:"+code)]);
-  key=k;topicHash=hash;topic="tt-talk/v2/"+hash;
+  /* Pre-authenticated: key + topic hash were derived while typing /
+     on Create, so this await is normally already resolved. Signaling
+     socket is warm or racing; subscribe is the only remaining step. */
+  const authT0=Date.now();
+  const auth=await prederiveAuth(code);
+  key=auth.key;topicHash=auth.hash;topic="tt-talk/v2/"+auth.hash;
+  kpi.authMs=Date.now()-authT0;
+  prewarmMedia();
   proseCfg=deriveProseCfg(hash);
   kpi.keyMs=Date.now()-tapAt;renderKpi();renderProse();
   /* Bind LAN/Wi-Fi Direct floor+emergency arbitration to the derived
@@ -588,7 +663,20 @@ async function leave(){if(joined){if(floorMine())releaseFloor();await send({t:"b
   clearInterval(helloTimer);clearInterval(expireTimer);clearInterval(pingTimer);
   clearTimeout(reconnectTimer);reconnectTimer=null;connecting=false;
   for(const id of[...peers.keys()])removePeer(id);
-  if(ws){try{ws.close();}catch(e){}ws=null;}
+  /* Persistent warm signaling session: leaving unsubscribes but keeps
+     the authenticated MQTT session (DNS+TLS+CONNECT) alive with ping
+     keepalive, so rejoin is subscribe-only — the consumer equivalent
+     of staying IMS-registered between calls. */
+  if(ws&&ws.readyState===1&&!warmSock){
+    mqttUnsubscribe(ws,topic);
+    warmSock=ws;warmBroker=kpi.broker;ws=null;
+    clearInterval(warmPing);
+    warmPing=setInterval(()=>{if(warmSock&&warmSock.readyState===1)
+      warmSock.send(new Uint8Array([0xC0,0]));},25000);
+    const sock=warmSock;
+    sock.onclose=()=>{if(warmSock===sock){warmSock=null;clearInterval(warmPing);
+      if(!document.hidden)setTimeout(prewarmSignaling,2000);}};
+  }else if(ws){try{ws.close();}catch(e){}ws=null;}
   if(videoOn)await toggleVideo(false);
   pttHeld=false;openMic=false;muted=false;privateTo=null;setFloor(null,0,[]);applyMic();syncToggles();
   $("talkCard").classList.add("hidden");$("dataCard").classList.add("hidden");
@@ -652,7 +740,10 @@ function notifyPreset(sender,text,emergency){
     if(emergency)speechSynthesis.cancel();
     speechSynthesis.speak(u);}}catch(e){}}
 /* ---- UI wiring ---- */
-$("createBtn").onclick=()=>{const c=genCode();$("code").value=c;join(c);};
+$("createBtn").onclick=()=>{const c=genCode();$("code").value=c;prederiveAuth(c);join(c);};
+let authDebounce=null;
+$("code").addEventListener("input",()=>{clearTimeout(authDebounce);
+  authDebounce=setTimeout(()=>prederiveAuth($("code").value),150);});
 $("joinBtn").onclick=()=>join($("code").value);
 $("leaveBtn").onclick=leave;
 $("shareBtn").onclick=()=>{const text="Join my ThrottleTrail "+(mode==="group"?"group ride":"Talk")+" — code "+code+"\nOpen: throttletrail://join?code="+code+"\nOr open ThrottleTrail → "+(mode==="group"?"Group":"Talk")+" and enter "+code;
@@ -743,6 +834,9 @@ async function loopbackTest(){
 $("loopbackBtn").onclick=()=>loopbackTest();
 $("proseBtn").onclick=()=>window.TTTalk.proseTest();
 window.addEventListener("online",()=>{prewarmSignaling();
+  /* Network changed: standby ICE candidates may be stale — rebuild pool. */
+  while(standbyPool.length){const s=standbyPool.shift();try{s.pc.close();}catch(e){}}
+  prewarmMedia();
   if(!joined)return;connectMqtt();restartAllIce();sendHello();});
 document.addEventListener("visibilitychange",()=>{if(document.hidden)return;
   prewarmSignaling();prewarmStandby();
@@ -775,6 +869,9 @@ window.TTTalk={join,leave,normalizeCode,genCode,myId:()=>myId,code:()=>code,vers
     renderProse();
     return true;},
   prewarm(){prewarmSignaling();prewarmStandby();return true;},
+  setupState:()=>({warmSignaling:!!(warmSock&&warmSock.readyState===1)||wsLive,
+    preauthCodes:authCache.size,standbyPcs:standbyPool.length,
+    budgetMs:3000,targetMs:1000,kpi:Object.assign({},kpi)}),
   /* Native LAN transport delivers the same encrypted envelope here. */
   lanReceive(hash,payload){if(!joined||hash!==topicHash)return false;
     handlePayload(payload);return true;},

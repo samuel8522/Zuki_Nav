@@ -96,6 +96,31 @@ class FrmcsOptimizationTest {
         assertTrue(k.summary().contains("90ms/150ms"))
     }
 
+    @Test fun setupBudgetWarmVsCold() {
+        assertEquals(3000L, FrmcsTargets.SESSION_SETUP_BUDGET_MS)
+        // Cold: every stage paid. Warm: only subscribe remains.
+        val cold = SetupBudget.estimateMs(
+            authMs = 40, signalingMs = 900, subscribeMs = 60, mediaMs = 500,
+            preauthenticated = false, signalingPrewarmed = false, mediaStandbyReady = false,
+        )
+        val warm = SetupBudget.estimateMs(
+            authMs = 40, signalingMs = 900, subscribeMs = 60, mediaMs = 500,
+            preauthenticated = true, signalingPrewarmed = true, mediaStandbyReady = true,
+        )
+        assertEquals(1500L, cold)
+        assertEquals(60L, warm)
+        assertTrue(SetupBudget.withinBudget(cold))
+        assertTrue(SetupBudget.withinTarget(warm))
+        assertFalse(SetupBudget.withinBudget(3000))
+        val k = TalkKpi(
+            joinToLiveMs = 640, authMs = 0, signalingPrewarmed = true,
+            preauthenticated = true, mediaStandbyReady = true, icePreGatherMs = 210,
+        )
+        assertEquals(true, k.setupWithinBudget())
+        assertTrue(k.breakdown().contains("auth pre-derived"))
+        assertTrue(k.breakdown().contains("total 640ms/3000ms budget"))
+    }
+
     @Test fun pjsipScaffoldDisabledWithExactFlags() {
         assertFalse(SipPjsipScaffold.enabled)
         val cfg = SipPjsipScaffold.CONFIG_SITE_H

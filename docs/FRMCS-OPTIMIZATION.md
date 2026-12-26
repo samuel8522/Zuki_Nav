@@ -154,3 +154,27 @@ real latency on mobile data.
   Wi-Fi Direct / Wi-Fi Aware / BLE features. Result states plainly that
   PC5/ProSe is not exposed to apps on the phone; modem capability is not
   guessed from chipset.
+
+## 7. Session setup acceleration (pre-auth + pre-established media)
+Goal: total setup well under 3 s cold, toward 1 s warm — the consumer
+equivalent of SIP/IMS pre-registration + early media. Still **no IMS**:
+no registrar, AKA, IPsec or 5QI; nothing below claims otherwise.
+- Persistent warm signaling session: leaving a channel now unsubscribes
+  but keeps the MQTT session (DNS+TLS+CONNECT) alive with ping
+  keepalive; rejoin is subscribe-only. Talk-open/app-foreground prewarm
+  (parallel EMQX/HiveMQ race, §6) covers the first join.
+- Pre-authentication equivalent: channel AES-GCM key + hashed topic are
+  derived before Join is tapped (while the code is typed, on Create, for
+  the last code) and cached in memory only, never persisted. Join's auth
+  wait is normally ~0 ms; KPI shows "auth pre-derived" vs measured ms.
+- Pre-established media paths: a pool of 2 standby peer connections is
+  built before any peer appears — audio transceiver, Opus preference,
+  ICE candidate pre-gather already running. The first real peer adopts a
+  warm transport; pool replenishes after adoption, is refreshed on
+  network change, and entries older than 60 s are dropped (stale
+  candidates never reused blindly).
+- KPI breakdown now shows auth / key / signaling-or-prewarmed / connack /
+  mic / media-standby / ICE pre-gather ms + candidate count / total vs
+  3000 ms budget and 1000 ms target. `SetupBudget` (Kotlin, unit-tested)
+  mirrors the cold-vs-warm estimate; `TTTalk.setupState()` exposes warm
+  signaling, pre-auth cache and standby pool size for testing.
