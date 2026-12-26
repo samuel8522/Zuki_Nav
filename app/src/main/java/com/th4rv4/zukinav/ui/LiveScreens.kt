@@ -203,9 +203,14 @@ class LiveWeb(
             )
         }
     }
-    val wifiDirect = WifiDirectHelper(host) { status ->
-        host.runOnUiThread { host.toast(status) }
-    }
+    var onWifiGroup: ((String, String) -> Unit)? = null
+    val wifiDirect = WifiDirectHelper(
+        host,
+        onStatus = { status -> host.runOnUiThread { host.toast(status) } },
+        onGroupInfo = { ssid, pass ->
+            host.runOnUiThread { onWifiGroup?.invoke(ssid, pass) }
+        },
+    )
 
     inner class Bridge {
         @JavascriptInterface fun share(text: String) =
@@ -346,6 +351,12 @@ class TalkScreen(host: MainActivity) : Screen(host) {
             "Consumer equivalent — not carrier ProSe PC5.",
         13f, Palette.MUTED,
     )
+    private var wifiSsid = ""
+    private var wifiPass = ""
+    private val wifiCredText = host.ui.text(
+        "Wi-Fi Direct: tap Wi-Fi Direct group — network name + password will show here.",
+        15f, Palette.TEXT, Ui.Weight.BOLD,
+    )
     private val web = LiveWeb(
         host, mode = "talk",
         initialCode = TalkCodes.normalize(TTStore.get(host, "talk_code")),
@@ -359,6 +370,13 @@ class TalkScreen(host: MainActivity) : Screen(host) {
     override val view: View = build()
 
     private fun build(): View {
+        web.onWifiGroup = { ssid, pass ->
+            wifiSsid = ssid; wifiPass = pass
+            wifiCredText.text =
+                "Wi-Fi Direct group\nNetwork: $ssid\nPassword: $pass\n" +
+                    "Other phone: tap Join Wi-Fi Direct in this app (no password), " +
+                    "or join this network in Wi-Fi Settings using the password."
+        }
         var name = TTStore.get(host, "rider_name", "Sammy")
         return host.page(
             host.ui.title("Live Talk"),
@@ -399,6 +417,22 @@ class TalkScreen(host: MainActivity) : Screen(host) {
                     },
                     host.ui.button("PC5 check", Ui.Btn.SECONDARY, 50) {
                         offnetText.text = Pc5Capability.check(host).summary()
+                    },
+                    weighted = true,
+                ),
+                wifiCredText,
+                host.ui.hstack(10,
+                    host.ui.button("Copy password", Ui.Btn.SECONDARY, 50) {
+                        if (wifiPass.isBlank()) host.toast("Tap Wi-Fi Direct group first")
+                        else copyToClipboard(host, "Wi-Fi Direct password", wifiPass)
+                    },
+                    host.ui.button("Share Wi-Fi details", Ui.Btn.SECONDARY, 50) {
+                        if (wifiSsid.isBlank()) host.toast("Tap Wi-Fi Direct group first")
+                        else host.shareText(
+                            "ThrottleTrail Wi-Fi Direct",
+                            "Join my ThrottleTrail Wi-Fi Direct group\n" +
+                                "Network: $wifiSsid\nPassword: $wifiPass",
+                        )
                     },
                     weighted = true,
                 ),

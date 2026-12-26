@@ -7,7 +7,9 @@ import android.net.wifi.p2p.WifiP2pConfig
 import android.net.wifi.p2p.WifiP2pDevice
 import android.net.wifi.p2p.WifiP2pManager
 import android.os.Build
+import android.os.Handler
 import android.os.Looper
+import java.security.SecureRandom
 
 /**
  * Wi-Fi Direct group formation for the off-network Talk equivalent.
@@ -23,6 +25,7 @@ import android.os.Looper
 class WifiDirectHelper(
     private val context: Context,
     private val onStatus: (String) -> Unit,
+    private val onGroupInfo: (networkName: String, passphrase: String) -> Unit = { _, _ -> },
 ) {
     private val manager = context.getSystemService(Context.WIFI_P2P_SERVICE) as? WifiP2pManager
     private var channel: WifiP2pManager.Channel? = null
@@ -64,7 +67,67 @@ class WifiDirectHelper(
         if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES
         else Manifest.permission.ACCESS_FINE_LOCATION
 
+    // Persistent group credentials, generated once and stored on this phone.
+    // A plain createGroup() lets Android invent a random SSID/passphrase that
+    // the app never showed, so the joining phone asked for a password nobody
+    // could see. With an explicit config we know both, and requestGroupInfo
+    // reads back what the platform actually created.
+    private val prefs = context.getSharedPreferences("wifi_direct", Context.MODE_PRIVATE)
+
+    private fun storedCredentials(): Pair<String, String> {
+        var ssid = prefs.getString("ssid", null)
+        var pass = prefs.getString("passphrase", null)
+        if (ssid.isNullOrBlank() || pass.isNullOrBlank()) {
+            val rnd = SecureRandom()
+            val alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+            fun token(n: Int) = (1..n).map { alphabet[rnd.nextInt(alphabet.length)] }.joinToString("")
+            ssid = "DIRECT-TT-" + token(4)
+            pass = "TT-" + token(8)
+            prefs.edit().putString("ssid", ssid).putString("passphrase", pass).apply()
+        }
+        return ssid to pass
+    }
+
+    /** Read back the live group's SSID + passphrase and surface them. */
+    fun showGroupInfo(retry: Boolean = true) {
+        val ch = ensureChannel() ?: return
+        try {
+            manager?.requestGroupInfo(ch) { group ->
+                if (group != null && !group.networkName.isNullOrBlank()) {
+                    onGroupInfo(group.networkName, group.passphrase ?: "")
+                } else if (retry) {
+                    Handler(Looper.getMainLooper()).postDelayed({ showGroupInfo(false) }, 800)
+                } else {
+                    val (ssid, pass) = storedCredentials()
+                    onGroupInfo(ssid, pass)
+                    onStatus("Group info not read back yet — showing saved network $ssid")
+                }
+            }
+        } catch (e: SecurityException) {
+            onStatus("Wi-Fi Direct permission denied — LAN on same Wi-Fi still works.")
+        }
+    }
+
     /** Create a Wi-Fi Direct group; this phone becomes group owner. */
+    private fun createGroupPlain() {
+        val ch = ensureChannel() ?: return
+        try {
+            manager?.createGroup(ch, object : WifiP2pManager.ActionListener {
+                override fun onSuccess() {
+                    onStatus("Wi-Fi Direct group created — reading network name + password…")
+                    showGroupInfo()
+                }
+                override fun onFailure(reason: Int) {
+                    // Group may already exist; still surface its credentials.
+                    showGroupInfo()
+                    onStatus("Wi-Fi Direct group failed (reason $reason) — if a group already exists its name + password are shown above.")
+                }
+            })
+        } catch (e: SecurityException) {
+            onStatus("Wi-Fi Direct permission denied — LAN on same Wi-Fi still works.")
+        }
+    }
+
     fun createGroup() {
         val ch = ensureChannel()
         if (manager == null || ch == null) {
@@ -75,18 +138,32 @@ class WifiDirectHelper(
             onStatus("Wi-Fi Direct permission not granted yet — tap again and allow Nearby Wi-Fi devices. LAN on same Wi-Fi still works.")
             return
         }
+        val (ssid, pass) = storedCredentials()
+        // Show credentials immediately, before Android confirms creation.
+        onGroupInfo(ssid, pass)
         try {
-            manager.createGroup(ch, object : WifiP2pManager.ActionListener {
-                override fun onSuccess() = onStatus(
-                    "Wi-Fi Direct group created — riders join it, then Talk off-network " +
-                        "floor/emergency works over the group LAN (not ProSe PC5).",
-                )
-                override fun onFailure(reason: Int) = onStatus(
-                    "Wi-Fi Direct group failed (reason $reason) — use same Wi-Fi / hotspot LAN instead.",
-                )
+            val config = WifiP2pConfig.Builder()
+                .setNetworkName(ssid)
+                .setPassphrase(pass)
+                .enablePersistentMode(true)
+                .build()
+            manager.createGroup(ch, config, object : WifiP2pManager.ActionListener {
+                override fun onSuccess() {
+                    onStatus("Wi-Fi Direct group created: $ssid — password shown on Talk screen.")
+                    showGroupInfo()
+                }
+                override fun onFailure(reason: Int) {
+                    // Some OEMs reject custom config / group already exists:
+                    // fall back to platform group, then read back its real
+                    // SSID + passphrase so the rider can still join manually.
+                    onStatus("Custom group rejected (reason $reason) — creating standard group…")
+                    createGroupPlain()
+                }
             })
         } catch (e: SecurityException) {
             onStatus("Wi-Fi Direct permission denied — LAN on same Wi-Fi still works.")
+        } catch (e: IllegalArgumentException) {
+            createGroupPlain()
         }
     }
 
