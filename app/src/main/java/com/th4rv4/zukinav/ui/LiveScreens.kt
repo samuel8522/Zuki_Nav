@@ -172,6 +172,9 @@ class LiveWeb(
         private set
     var kpiText: String = ""
         private set
+    /** Visible PTT state: idle/talking/queued/busy/muted (any tab). */
+    var pttState: String = "idle"
+        private set
     // Roadmap 3 equivalent: network/signal monitor -> Talk fallback mode.
     private val networkMonitor = FrmcsNetworkMonitor(host) { mode ->
         val hint = when (mode) {
@@ -203,6 +206,9 @@ class LiveWeb(
         /** FRMCS KPI line from Talk (setup/floor ms vs 1000/150 targets). */
         @JavascriptInterface fun onKpi(text: String) =
             host.runOnUiThread { kpiText = text; TTStore.put(host, "talk_kpi", text) }
+        /** PTT state -> floating button text/colour on every tab. */
+        @JavascriptInterface fun onPttState(state: String) =
+            host.runOnUiThread { pttState = state; host.onPttState(state) }
     }
 
     fun loadIfReady() {

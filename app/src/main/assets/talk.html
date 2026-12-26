@@ -284,6 +284,11 @@ function applyMic(){
   $("ptt").classList.toggle("queued",pttHeld&&!floorMine());
   $("ptt").textContent=muted?"MUTED":on?(privateTo?"TALKING · PRIVATE":"TALKING…"):
     pttHeld?"QUEUED — waiting for floor":"HOLD TO TALK";
+  /* Visible PTT state on every tab: native floating button mirrors this. */
+  const pttState=muted?"muted":on?"talking":pttHeld?"queued":
+    floorHolder?"busy":"idle";
+  if(window.AndroidTalk&&AndroidTalk.onPttState)
+    try{AndroidTalk.onPttState(pttState);}catch(e){}
   floorLabel();renderRoster();}
 async function handleMsg(m){if(!m||m.from===myId)return;
   if(m.to&&m.to!==myId&&m.t!=="hello")return;

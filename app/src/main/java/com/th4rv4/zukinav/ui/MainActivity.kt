@@ -117,9 +117,14 @@ class MainActivity : Activity() {
             val engine = LiveEngine.active
             if (engine != null && engine.joinedCode.isNotBlank()) {
                 when (event.action) {
-                    KeyEvent.ACTION_DOWN ->
-                        if (event.repeatCount == 0) engine.externalPtt(true)
-                    KeyEvent.ACTION_UP -> engine.externalPtt(false)
+                    KeyEvent.ACTION_DOWN -> if (event.repeatCount == 0) {
+                        onPttState("queued") // instant feedback, grant flips to talking
+                        engine.externalPtt(true) // direct listener thread, no dispatcher
+                    }
+                    KeyEvent.ACTION_UP -> {
+                        engine.externalPtt(false)
+                        onPttState("idle")
+                    }
                 }
                 return true
             }
@@ -601,6 +606,26 @@ class MainActivity : Activity() {
             }
         }
         return fab
+    }
+
+    /**
+     * Visible PTT states on the floating button (every tab incl. Live):
+     * idle green PTT, talking amber TALKING, queued grey QUEUED,
+     * busy dark BUSY (another rider holds floor), muted red MUTED.
+     * Driven by Talk floor state + hardware/floating key-down directly.
+     */
+    fun onPttState(state: String) {
+        val fab = pttFab ?: return
+        val (label, rgb) = when (state) {
+            "talking" -> "🎙\nTALKING" to android.graphics.Color.rgb(245, 158, 11)
+            "queued" -> "🎙\nQUEUED" to android.graphics.Color.rgb(71, 85, 105)
+            "busy" -> "🎙\nBUSY" to android.graphics.Color.rgb(30, 41, 59)
+            "muted" -> "🎙\nMUTED" to android.graphics.Color.rgb(185, 28, 28)
+            else -> "🎙\nPTT" to android.graphics.Color.rgb(22, 163, 74)
+        }
+        fab.text = label
+        fab.background = ui.rounded(rgb, 99)
+        fab.contentDescription = "Push to talk, state $state. Hold to talk, tap for short messages."
     }
 
     /**
