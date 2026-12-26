@@ -1,6 +1,9 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<!-- Warm DNS/TLS for both signaling brokers before join is tapped. -->
+<link rel="dns-prefetch" href="//broker.emqx.io"><link rel="dns-prefetch" href="//broker.hivemq.com">
+<link rel="preconnect" href="https://broker.emqx.io:8084" crossorigin><link rel="preconnect" href="https://broker.hivemq.com:8884" crossorigin>
 <title>ThrottleTrail Talk</title>
 <style>
 :root{color-scheme:dark;--bg:#0b1220;--card:#16213a;--line:#2a3a5f;--txt:#f2f6ff;--mut:#9db0d0;--acc:#22c55e;--warn:#f59e0b;--bad:#ef4444}
@@ -57,8 +60,12 @@ details{margin-top:12px}summary{cursor:pointer;font-weight:700;padding:12px 4px;
   <div class="row"><button id="shareBtn">Invite / share</button><button id="copyBtn">Copy code</button><button id="leaveBtn" class="danger">Leave</button></div>
   <div id="floor">Floor free</div>
   <div id="kpi" class="small">KPI setup — · floor — (targets 1000ms / 150ms)</div>
-  <div class="row" style="margin-top:8px"><button id="loopbackBtn">Loopback test (floor + audio)</button></div>
+  <div id="kpi2" class="small"></div>
+  <div id="offnet" class="small">Off-network: LAN / Wi-Fi Direct group signaling ready when joined — consumer equivalent, not ProSe PC5 (no operator provisioning).</div>
+  <div class="row" style="margin-top:8px"><button id="loopbackBtn">Loopback test (floor + audio)</button>
+  <button id="proseBtn">ProSe test (LAN equivalent)</button></div>
   <div id="loopback" class="small"></div>
+  <div id="prose" class="small"></div>
   <div id="codec" class="small">Codec Opus mono 32kbps DTX/FEC ptime 20ms · jitter 20-60ms · AMR-WB/EVS IMS only (disabled) · net online</div>
   <h2>Riders (<span id="count">1</span>/12) <span class="badge">tap rider = private call</span></h2><div id="roster"></div>
   <button id="ptt">HOLD TO TALK</button>
@@ -96,24 +103,33 @@ details{margin-top:12px}summary{cursor:pointer;font-weight:700;padding:12px 4px;
 <script>
 "use strict";
 const CONFIG = /*__TT_CONFIG__*/ null;
-const BROKERS=["wss://broker.emqx.io:8084/mqtt","wss://broker.hivemq.com:8884/mqtt"];
+const BROKERS=[{name:"EMQX",url:"wss://broker.emqx.io:8084/mqtt"},
+ {name:"HiveMQ",url:"wss://broker.hivemq.com:8884/mqtt"}];
 const ICE=[{urls:"stun:stun.l.google.com:19302"},{urls:"stun:stun1.l.google.com:19302"},
  {urls:"turn:openrelay.metered.ca:80",username:"openrelayproject",credential:"openrelayproject"},
  {urls:"turn:openrelay.metered.ca:443",username:"openrelayproject",credential:"openrelayproject"},
  {urls:"turns:openrelay.metered.ca:443",username:"openrelayproject",credential:"openrelayproject"}];
 const $=id=>document.getElementById(id);
 const myId=(crypto.randomUUID?crypto.randomUUID():"id-"+Date.now()+"-"+Math.random().toString(16).slice(2)).replace(/-/g,"").slice(0,20);
-let code="",myName="Rider",role="rider",priority=0,mode="talk",joined=false,ws=null,brokerIdx=0,reconnectMs=1000;
+let code="",myName="Rider",role="rider",priority=0,mode="talk",joined=false,ws=null,reconnectMs=300;
+let topicHash="",proseCfg=null;
 let pingTimer=null,helloTimer=null,expireTimer=null,reconnectTimer=null,connecting=false,topic="";
 let key=null,localStream=null,videoStream=null,videoOn=false,pttHeld=false,openMic=false,muted=false;
 let privateTo=null,floorHolder=null,floorPriority=0,floorQueue=[],floorTimer=null,emergencyUntil=0;
 /* FRMCS optimization KPIs (consumer equivalents, see docs/FRMCS-OPTIMIZATION.md):
    setup target <1000ms, floor grant target <150ms, T100/T101 retry 40/50ms. */
-const kpi={joinStart:0,liveMs:null,pttDownAt:0,floorMs:null,retries:0,mode:"online"};
+const kpi={joinStart:0,liveMs:null,pttDownAt:0,floorMs:null,retries:0,mode:"online",
+  keyMs:null,wsMs:null,connackMs:null,micMs:null,broker:"",warmHit:false,lan:false};
 let floorRetryTimer=null,floorRetryAttempt=0,lastFloorSend=null;
 function renderKpi(){const el=$("kpi");if(!el)return;
   el.textContent="KPI setup "+(kpi.liveMs==null?"—":kpi.liveMs+"ms")+"/1000ms · floor "+
     (kpi.floorMs==null?"—":kpi.floorMs+"ms")+"/150ms · retries "+kpi.retries+" · "+kpi.mode;
+  const el2=$("kpi2");
+  if(el2){const part=(label,v)=>v==null?"":label+" "+v+"ms";
+    el2.textContent=["join breakdown:",part("key",kpi.keyMs),
+      kpi.warmHit?"signaling prewarmed":part("socket",kpi.wsMs),
+      part("connack",kpi.connackMs),part("mic",kpi.micMs),
+      kpi.broker?"via "+kpi.broker:"",kpi.lan?"LAN on":""].filter(Boolean).join(" · ");}
   renderCodec();
   if(window.AndroidTalk&&AndroidTalk.onKpi)try{AndroidTalk.onKpi(el.textContent+" · "+codecLine());}catch(e){}}
 /* Codec config (mirrors talk/CodecConfig.kt): active WebRTC Opus mono
@@ -160,6 +176,24 @@ async function shaHex(s){const d=new Uint8Array(await crypto.subtle.digest("SHA-
   return [...d].map(b=>b.toString(16).padStart(2,"0")).join("");}
 async function deriveKey(c){const d=await crypto.subtle.digest("SHA-256",new TextEncoder().encode("tt-talk-key-v2:"+c));
   return crypto.subtle.importKey("raw",d,{name:"AES-GCM"},false,["encrypt","decrypt"]);}
+/* Concrete deterministic test values (Sammy-authorized own group):
+   derived from the channel topic hash, identical on every rider phone
+   with the same code. Labelled test/LAN — NOT operator-provisioned
+   ProSe PC5 L2 group / multicast, no sidelink transmission. */
+function deriveProseCfg(hash){
+  const b=i=>parseInt(hash.slice(i,i+2),16);
+  return{l2GroupId:"TT-L2-"+hash.slice(0,12).toUpperCase(),
+    multicastIpv6:"ff02::"+hash.slice(-8,-4)+":"+hash.slice(-4),
+    multicastIpv4:"239."+(b(20)%256)+"."+b(22)+"."+b(24),
+    port:47821};}
+function renderProse(extra){const el=$("prose");if(!el||!proseCfg)return;
+  el.textContent="ProSe test (LAN/Wi-Fi Direct equivalent, not carrier PC5) · L2 group "+
+    proseCfg.l2GroupId+" · multicast "+proseCfg.multicastIpv6+" / "+proseCfg.multicastIpv4+
+    ":"+proseCfg.port+" · mode "+kpi.mode+(kpi.lan?" · LAN transport on":" · LAN transport off")+
+    (extra?" · "+extra:"");
+  const off=$("offnet");
+  if(off)off.textContent="Off-network group "+proseCfg.l2GroupId+" · "+proseCfg.multicastIpv6+
+    " — floor + emergency arbitration over LAN/Wi-Fi Direct. Test equivalent, not ProSe PC5 (no provisioning).";}
 function b64enc(bytes){let s="";for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode.apply(null,bytes.subarray(i,i+8192));return btoa(s);}
 function b64dec(s){const bin=atob(s),out=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)out[i]=bin.charCodeAt(i);return out;}
 async function encryptMsg(obj){const iv=crypto.getRandomValues(new Uint8Array(12));
@@ -174,8 +208,8 @@ async function decryptMsg(text){const o=JSON.parse(text);if(o.v!==2||!o.enc)thro
 function encLen(n){const out=[];do{let b=n%128;n=Math.floor(n/128);if(n>0)b|=128;out.push(b);}while(n>0);return out;}
 function encStr(s){const b=new TextEncoder().encode(s);return [(b.length>>8)&255,b.length&255,...b];}
 function packet(type,body){return new Uint8Array([type,...encLen(body.length),...body]);}
-function mqttConnect(){ws.send(packet(0x10,[...encStr("MQTT"),4,0x02,0,60,...encStr("tt-"+myId)]));}
-function mqttSubscribe(t){ws.send(packet(0x82,[0,1,...encStr(t),0]));}
+function mqttConnectPacket(sock){sock.send(packet(0x10,[...encStr("MQTT"),4,0x02,0,60,...encStr("tt-"+myId)]));}
+function mqttSubscribe(t){if(ws&&ws.readyState===1)ws.send(packet(0x82,[0,1,...encStr(t),0]));}
 function mqttPublish(t,payload){if(!ws||ws.readyState!==1)return;
   ws.send(packet(0x30,[...encStr(t),...new TextEncoder().encode(payload)]));}
 function parsePackets(buf){const out=[];let off=0;
@@ -185,46 +219,110 @@ function parsePackets(buf){const out=[];let off=0;
     out.push({type:buf[off]>>4,body:buf.subarray(i,i+len)});off=i+len;}
   return{packets:out,rest:new Uint8Array(0)};}
 let rxBuf=new Uint8Array(0);
-function connectMqtt(){if(!joined||connecting||(ws&&(ws.readyState===0||ws.readyState===1)))return;
-  connecting=true;rxBuf=new Uint8Array(0);
-  const url=BROKERS[brokerIdx%BROKERS.length];
-  setStatus("Joining channel · connecting…");
-  try{ws=new WebSocket(url,"mqtt");}catch(e){connecting=false;scheduleReconnect();return;}
-  ws.binaryType="arraybuffer";
-  ws.onopen=()=>mqttConnect();
-  ws.onmessage=async ev=>{const chunk=new Uint8Array(ev.data);
-    const merged=new Uint8Array(rxBuf.length+chunk.length);merged.set(rxBuf);merged.set(chunk,rxBuf.length);
-    const parsed=parsePackets(merged);rxBuf=parsed.rest;
-    for(const p of parsed.packets){
-      if(p.type===2){
-        if(p.body[1]!==0){try{ws.close();}catch(e){}continue;}
-        connecting=false;reconnectMs=1000;mqttSubscribe(topic);
-        if(kpi.joinStart&&kpi.liveMs==null){kpi.liveMs=Date.now()-kpi.joinStart;renderKpi();}
-        setStatus("Live on <b>"+esc(code)+"</b> · "+(brokerIdx%BROKERS.length===0?"primary":"backup")+" signaling · encrypted · voice peer-to-peer");
-        sendHello();send({t:"group",action:"affiliate",affiliated:true});restartAllIce();
-        clearInterval(pingTimer);pingTimer=setInterval(()=>{if(ws&&ws.readyState===1)ws.send(new Uint8Array([0xC0,0]));},25000);
-      }else if(p.type===3){
-        const tlen=(p.body[0]<<8)|p.body[1];
-        const payload=new TextDecoder().decode(p.body.subarray(2+tlen));
-        try{const msg=await decryptMsg(payload);
-          if(msg.mid){if(seenMids.has(msg.mid))continue;seenMids.add(msg.mid);
-            if(seenMids.size>500)seenMids.delete(seenMids.values().next().value);}
-          await handleMsg(msg);}catch(e){}
-      }
+/* ---- signaling prewarm + parallel broker race (setup <1000ms) ----
+   Talk opened / app foreground: race EMQX+HiveMQ, keep the winner's
+   MQTT session warm (DNS+TLS+CONNECT already done, ping keepalive).
+   Join then only subscribes. No warm socket: join races both brokers,
+   first CONNACK wins, loser closed. Protocol unchanged (v2 envelope). */
+let warmSock=null,warmBroker="",warmPing=null,prewarming=false,wsLive=false;
+function closeSock(sock){try{sock.onopen=sock.onmessage=sock.onclose=sock.onerror=null;sock.close();}catch(e){}}
+async function handlePayload(payload){
+  try{const msg=await decryptMsg(payload);
+    if(msg.mid){if(seenMids.has(msg.mid))return;seenMids.add(msg.mid);
+      if(seenMids.size>500)seenMids.delete(seenMids.values().next().value);}
+    await handleMsg(msg);}catch(e){}}
+function attachSock(sock,brokerName,onConnack){
+  sock.binaryType="arraybuffer";let buf=new Uint8Array(0);
+  sock.onopen=()=>{if(kpi.joinStart&&kpi.wsMs==null&&joined)kpi.wsMs=Date.now()-kpi.joinStart;
+    mqttConnectPacket(sock);};
+  sock.onmessage=async ev=>{const chunk=new Uint8Array(ev.data);
+    const merged=new Uint8Array(buf.length+chunk.length);merged.set(buf);merged.set(chunk,buf.length);
+    const parsed=parsePackets(merged);buf=parsed.rest;
+    for(const pk of parsed.packets){
+      if(pk.type===2){if(pk.body[1]!==0){closeSock(sock);continue;}onConnack(sock,brokerName);}
+      else if(pk.type===3&&sock===ws){
+        const tlen=(pk.body[0]<<8)|pk.body[1];
+        await handlePayload(new TextDecoder().decode(pk.body.subarray(2+tlen)));}
     }};
-  ws.onclose=()=>{connecting=false;clearInterval(pingTimer);rxBuf=new Uint8Array(0);
-    if(joined){setStatus("Connection lost — reconnecting…");scheduleReconnect();}};
-  ws.onerror=()=>{try{ws.close();}catch(e){}};
+  sock.onerror=()=>{try{sock.close();}catch(e){}};
 }
-function scheduleReconnect(){if(!joined||reconnectTimer)return;brokerIdx++;
-  const jitter=Math.random()*400;
-  reconnectTimer=setTimeout(()=>{reconnectTimer=null;connectMqtt();},reconnectMs+jitter);
-  reconnectMs=Math.min(reconnectMs*2,15000);}
+function raceBrokers(onWinner){
+  let settled=false;const socks=[];
+  for(const b of BROKERS){
+    let sock;try{sock=new WebSocket(b.url,"mqtt");}catch(e){continue;}
+    socks.push(sock);
+    attachSock(sock,b.name,(winner,name)=>{
+      if(settled){closeSock(winner);return;}
+      settled=true;
+      for(const other of socks)if(other!==winner)closeSock(other);
+      onWinner(winner,name);});
+    sock.onclose=()=>{const i=socks.indexOf(sock);if(i>=0)socks.splice(i,1);
+      if(!settled&&socks.length===0)onWinner(null,"");};
+  }
+  if(!socks.length)onWinner(null,"");
+  return socks;
+}
+function prewarmSignaling(){
+  if(prewarming||(warmSock&&warmSock.readyState===1)||wsLive)return;
+  if(document.hidden)return;
+  prewarming=true;
+  raceBrokers((sock,name)=>{prewarming=false;
+    if(!sock)return;
+    if(joined&&!wsLive){adoptSock(sock,name,true);return;}
+    warmSock=sock;warmBroker=name;
+    clearInterval(warmPing);
+    warmPing=setInterval(()=>{if(warmSock&&warmSock.readyState===1)
+      warmSock.send(new Uint8Array([0xC0,0]));},25000);
+    sock.onclose=()=>{if(warmSock===sock){warmSock=null;clearInterval(warmPing);
+      if(!document.hidden)setTimeout(prewarmSignaling,2000);}};
+  });
+}
+function adoptSock(sock,name,wasWarm){
+  if(wsLive){closeSock(sock);return;}
+  ws=sock;wsLive=true;connecting=false;reconnectMs=300;
+  kpi.broker=name;kpi.warmHit=!!wasWarm;
+  if(kpi.joinStart){kpi.connackMs=Date.now()-kpi.joinStart;
+    if(kpi.liveMs==null)kpi.liveMs=kpi.connackMs;}
+  mqttSubscribe(topic);renderKpi();
+  setStatus("Live on <b>"+esc(code)+"</b> · "+esc(name)+" signaling"+
+    (wasWarm?" (prewarmed)":"")+" · encrypted · voice peer-to-peer"+
+    (kpi.lan?" · LAN off-network ready":""));
+  sendHello();send({t:"group",action:"affiliate",affiliated:true});restartAllIce();
+  clearInterval(pingTimer);
+  pingTimer=setInterval(()=>{if(ws&&ws.readyState===1)ws.send(new Uint8Array([0xC0,0]));},25000);
+  sock.onclose=()=>{if(ws===sock){ws=null;wsLive=false;}
+    connecting=false;clearInterval(pingTimer);
+    if(joined){setStatus("Signaling lost — LAN/off-network path active, reconnecting…");
+      scheduleReconnect();}};
+}
+function connectMqtt(){
+  if(!joined||connecting||wsLive)return;
+  if(warmSock&&warmSock.readyState===1){
+    const sock=warmSock,name=warmBroker;warmSock=null;clearInterval(warmPing);
+    adoptSock(sock,name,true);return;}
+  connecting=true;
+  setStatus("Joining channel · racing EMQX + HiveMQ…");
+  raceBrokers((sock,name)=>{
+    if(!joined){if(sock)closeSock(sock);connecting=false;return;}
+    if(!sock){connecting=false;scheduleReconnect();return;}
+    adoptSock(sock,name,false);});
+}
+function scheduleReconnect(){if(!joined||reconnectTimer)return;
+  reconnectTimer=setTimeout(()=>{reconnectTimer=null;connectMqtt();},reconnectMs+Math.random()*200);
+  reconnectMs=Math.min(reconnectMs*2,8000);}
 /* ---- signaling ---- */
 async function send(obj){if(!joined||!key)return;
   const base={from:myId,name:myName,role,priority,talking:talkingNow(),openMic,privateTo,
     floorHolder,ts:Date.now(),mid:myId+"-"+Date.now()+"-"+Math.random().toString(16).slice(2,8)};
-  mqttPublish(topic,await encryptMsg(Object.assign(base,obj)));}
+  const payload=await encryptMsg(Object.assign(base,obj));
+  mqttPublish(topic,payload);
+  /* Off-network equivalent: same encrypted envelope also goes over LAN
+     UDP multicast/broadcast (same Wi-Fi, hotspot or Wi-Fi Direct group),
+     bound to this channel's derived L2 group. Receivers dedupe by mid,
+     so dual-path delivery is safe. Photos stay internet-only (UDP size).
+     This is a LAN test equivalent — not carrier ProSe PC5 sidelink. */
+  if(kpi.lan&&payload.length<30000&&window.AndroidTalk&&AndroidTalk.lanSend)
+    try{AndroidTalk.lanSend(topicHash,payload);}catch(e){}}
 function sendHello(){send({t:"hello",caps:["mcptt","mcvideo","mcdata","floor","private"]});}
 function sendState(){send({t:"state"});}
 /* ---- floor control (MCPTT-style) ---- */
@@ -279,6 +377,9 @@ function applyMic(){
   // Private call: route my audio track only to the target peer.
   const track=localStream?localStream.getAudioTracks()[0]:null;
   for(const[id,p]of peers){if(!p.pc)continue;
+    if(track)p.pc.getTransceivers().forEach(tr=>{
+      if(tr.receiver&&tr.receiver.track&&tr.receiver.track.kind==="audio"&&tr.direction==="recvonly")
+        try{tr.direction="sendrecv";}catch(e){}});
     for(const s of p.pc.getSenders())if(s.track&&s.track.kind==="audio"||s._audio){
       s._audio=true;const want=on&&(!privateTo||privateTo===id);
       try{s.replaceTrack(want?track:null);}catch(e){}}}
@@ -445,18 +546,35 @@ async function acquireMic(){if(localStream)return true;
   try{localStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:{ideal:1},sampleRate:{ideal:48000}},video:false});
     localStream.getAudioTracks().forEach(t=>t.enabled=false);return true;}
   catch(e){setStatus("Mic not allowed — you can listen, but not talk. Allow microphone and rejoin.");return false;}}
-async function join(c){c=normalizeCode(c);
+async function join(c){const tapAt=Date.now();c=normalizeCode(c);
   if(!validCode(c)){setStatus("Enter a 4–8 character code (letters/numbers).");return;}
   if(joined&&code!==c)await leave();
   code=c;myName=($("name").value.trim()||"Rider").slice(0,24);
   role=$("role").value||"rider";priority=Number($("priority").value||0);
-  $("code").value=code;key=await deriveKey(code);
-  topic="tt-talk/v2/"+await shaHex("tt-talk-topic-v2:"+code);
-  joined=true;brokerIdx=0;reconnectMs=1000;privateTo=null;setFloor(null,0,[]);
-  kpi.joinStart=Date.now();kpi.liveMs=null;kpi.floorMs=null;kpi.retries=0;renderKpi();
-  await acquireMic();
+  $("code").value=code;
+  joined=true;reconnectMs=300;privateTo=null;setFloor(null,0,[]);
+  Object.assign(kpi,{joinStart:tapAt,liveMs:null,floorMs:null,retries:0,
+    keyMs:null,wsMs:null,connackMs:null,micMs:null,broker:"",warmHit:false});
   $("joinCard").classList.add("hidden");$("talkCard").classList.remove("hidden");$("dataCard").classList.remove("hidden");
   if(mode==="group")$("groupCard").classList.remove("hidden");
+  setStatus("Joining channel <b>"+esc(code)+"</b>…");
+  /* Mic/video never block live: acquire in parallel, join listen-first. */
+  const micStart=Date.now();
+  acquireMic().then(ok=>{kpi.micMs=Date.now()-micStart;renderKpi();
+    if(ok){applyMic();renderRoster();if(wsLive)sendState();}});
+  /* Key + topic hash in parallel; signaling socket is already warm or
+     racing, so subscribe is the only remaining step. */
+  const [k,hash]=await Promise.all([deriveKey(code),
+    shaHex("tt-talk-topic-v2:"+code)]);
+  key=k;topicHash=hash;topic="tt-talk/v2/"+hash;
+  proseCfg=deriveProseCfg(hash);
+  kpi.keyMs=Date.now()-tapAt;renderKpi();renderProse();
+  /* Bind LAN/Wi-Fi Direct floor+emergency arbitration to the derived
+     L2 group / multicast (test equivalent, not carrier PC5). */
+  if(window.AndroidTalk&&AndroidTalk.lanStart){
+    try{kpi.lan=!!AndroidTalk.lanStart(topicHash,proseCfg.multicastIpv4,proseCfg.port);}
+    catch(e){kpi.lan=false;}
+    renderKpi();renderProse();}
   applyMic();renderRoster();connectMqtt();
   clearInterval(helloTimer);helloTimer=setInterval(sendHello,5000);
   clearInterval(expireTimer);expireTimer=setInterval(()=>{const now=Date.now();
@@ -464,7 +582,10 @@ async function join(c){c=normalizeCode(c);
     pollQos();},4000);
   if(window.AndroidTalk&&AndroidTalk.onJoined)try{AndroidTalk.onJoined(code,myName,role);}catch(e){}}
 async function leave(){if(joined){if(floorMine())releaseFloor();await send({t:"bye"});}
-  joined=false;clearInterval(helloTimer);clearInterval(expireTimer);clearInterval(pingTimer);
+  joined=false;wsLive=false;
+  if(window.AndroidTalk&&AndroidTalk.lanStop)try{AndroidTalk.lanStop();}catch(e){}
+  kpi.lan=false;
+  clearInterval(helloTimer);clearInterval(expireTimer);clearInterval(pingTimer);
   clearTimeout(reconnectTimer);reconnectTimer=null;connecting=false;
   for(const id of[...peers.keys()])removePeer(id);
   if(ws){try{ws.close();}catch(e){}ws=null;}
@@ -620,8 +741,15 @@ async function loopbackTest(){
       " · Opus mono 32kbps DTX/FEC ptime 20ms");
   }catch(e){return say("Loopback failed: "+(e&&e.message||e));}}
 $("loopbackBtn").onclick=()=>loopbackTest();
-window.addEventListener("online",()=>{if(!joined)return;connectMqtt();restartAllIce();sendHello();});
-document.addEventListener("visibilitychange",()=>{if(!document.hidden&&joined){sendHello();connectMqtt();}});
+$("proseBtn").onclick=()=>window.TTTalk.proseTest();
+window.addEventListener("online",()=>{prewarmSignaling();
+  if(!joined)return;connectMqtt();restartAllIce();sendHello();});
+document.addEventListener("visibilitychange",()=>{if(document.hidden)return;
+  prewarmSignaling();prewarmStandby();
+  if(joined){sendHello();connectMqtt();}});
+/* Talk opened: prewarm signaling (both brokers raced, winner kept warm)
+   + mic standby, so join is subscribe-only. */
+prewarmSignaling();
 if(window.AndroidTalk||(CONFIG&&CONFIG.code))prewarmStandby();
 if(CONFIG){mode=CONFIG.mode||"talk";
   if(mode==="group"){$("title").textContent="Group Ride Live";}
@@ -641,8 +769,23 @@ window.TTTalk={join,leave,normalizeCode,genCode,myId:()=>myId,code:()=>code,vers
      ProSe PC5 itself is not available to consumer apps. */
   networkHint(mode){kpi.mode=mode;renderKpi();
     if(mode==="online"){connectMqtt();restartAllIce();sendHello();}
-    else setStatus("Network "+esc(mode)+" — LAN peer-to-peer + decentralized floor; presets still send when a path exists.");
+    else setStatus("Network "+esc(mode)+" — off-network LAN/Wi-Fi Direct group "+
+      (proseCfg?proseCfg.l2GroupId:"")+" · decentralized floor + emergency. "+
+      "Test equivalent, not carrier ProSe PC5.");
+    renderProse();
     return true;},
+  prewarm(){prewarmSignaling();prewarmStandby();return true;},
+  /* Native LAN transport delivers the same encrypted envelope here. */
+  lanReceive(hash,payload){if(!joined||hash!==topicHash)return false;
+    handlePayload(payload);return true;},
+  prose:()=>proseCfg?Object.assign({},proseCfg,{mode:kpi.mode,lan:kpi.lan}):null,
+  async proseTest(){const t0=Date.now();
+    if(!joined||!proseCfg){renderProse("join a channel first");return null;}
+    await send({t:"data",kind:"status",text:"ProSe LAN test ping · "+proseCfg.l2GroupId});
+    const ms=Date.now()-t0;
+    renderProse("test sent in "+ms+"ms · floor "+(kpi.floorMs==null?"—":kpi.floorMs+"ms")+
+      "/150ms · setup "+(kpi.liveMs==null?"—":kpi.liveMs+"ms")+"/1000ms");
+    return Object.assign({},proseCfg,{mode:kpi.mode,lan:kpi.lan,sendMs:ms});},
   kpi:()=>Object.assign({},kpi),
   codec:()=>Object.assign({},CODEC),
   loopback:()=>loopbackTest(),

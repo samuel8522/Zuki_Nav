@@ -122,3 +122,35 @@ Oboe stream open.
 KPI line in Talk shows measured setup/floor times on the phone — that
 is the proof, not this document. Two-phone same-code test still decides
 real latency on mobile data.
+
+## 6. Join setup <1000ms + off-network LAN/Wi-Fi Direct + PC5 check
+- Screenshot proof (Build 6): loopback setup 61ms, floor 3ms, but channel
+  join KPI setup 2978ms. Cause: join awaited mic before connecting and
+  tried brokers sequentially with backoff.
+- Fix: Talk opened / app foreground prewarms signaling — EMQX and HiveMQ
+  are raced in parallel, winner's MQTT session (DNS+TLS+CONNECT) is kept
+  warm with ping keepalive; join then only subscribes. No warm socket:
+  join races both brokers, first CONNACK wins. Key/topic derivation runs
+  in parallel; mic/video never block live (listen-first, late mic flips
+  transceiver to sendrecv). KPI line now shows join breakdown
+  (key/socket-or-prewarmed/connack/mic/broker/LAN). Protocol unchanged.
+- Off-network group call + emergency (consumer equivalent): the same
+  encrypted v2 envelope is dual-sent over UDP multicast+broadcast
+  (`LanTalkTransport`, port 47821, TTL 1, DSCP EF attempt, Wi-Fi network
+  binding, multicast lock) on same Wi-Fi, hotspot, or a Wi-Fi Direct
+  group (`WifiDirectHelper` create/discover/connect; Android consent
+  dialog may appear). Floor, emergency, presets, hello and WebRTC
+  offer/answer/ICE all ride it; receivers dedupe by message id. Photos
+  stay internet-only (UDP size).
+- Concrete deterministic test values (Sammy-authorized own group):
+  derived from the channel topic hash, identical per code —
+  L2 group `TT-L2-<12 hex>`, multicast IPv6 `ff02::<hash>`, IPv4
+  multicast `239.x.x.x:47821`. Shown in Talk with a "ProSe test (LAN
+  equivalent)" button reporting group, multicast, mode and send/setup/
+  floor latency. Labelled test/LAN everywhere: **not carrier ProSe PC5**,
+  no operator provisioning, no sidelink transmission.
+- PC5 capability check (`Pc5Capability`, Talk screen button): public
+  Android APIs only — device/API, telephony feature/radio/SIM/carrier,
+  Wi-Fi Direct / Wi-Fi Aware / BLE features. Result states plainly that
+  PC5/ProSe is not exposed to apps on the phone; modem capability is not
+  guessed from chipset.

@@ -34,6 +34,14 @@
     <!-- Checking GitHub for new releases and installing them. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Off-network Talk LAN equivalent (not ProSe PC5): multicast floor/emergency
+         signaling on same Wi-Fi / hotspot / Wi-Fi Direct group. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission
+        android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- Route Talk / helmet voice to a Bluetooth helmet headset, speaker fallback. -->

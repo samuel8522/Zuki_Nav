@@ -28,6 +28,9 @@ import com.th4rv4.zukinav.R
 import com.th4rv4.zukinav.service.DashService
 import com.th4rv4.zukinav.talk.CodecConfig
 import com.th4rv4.zukinav.talk.FrmcsNetworkMonitor
+import com.th4rv4.zukinav.talk.LanTalkTransport
+import com.th4rv4.zukinav.talk.Pc5Capability
+import com.th4rv4.zukinav.talk.WifiDirectHelper
 import com.th4rv4.zukinav.talk.PttDirectPath
 import com.th4rv4.zukinav.talk.RideAssistant
 import com.th4rv4.zukinav.talk.RideSnapshot
@@ -189,6 +192,21 @@ class LiveWeb(
         }
     }
 
+    // Off-network LAN/Wi-Fi Direct signaling (ProSe PC5 test equivalent):
+    // same encrypted envelope over UDP multicast/broadcast, deduped in JS.
+    private val lanTransport = LanTalkTransport(host) { topicHash, payload ->
+        host.runOnUiThread {
+            if (loaded) webView.evaluateJavascript(
+                "window.TTTalk && TTTalk.lanReceive(" +
+                    JSONObject.quote(topicHash) + "," + JSONObject.quote(payload) + ")",
+                null,
+            )
+        }
+    }
+    val wifiDirect = WifiDirectHelper(host) { status ->
+        host.runOnUiThread { host.toast(status) }
+    }
+
     inner class Bridge {
         @JavascriptInterface fun share(text: String) =
             host.runOnUiThread { host.shareText("ThrottleTrail", text) }
@@ -206,6 +224,12 @@ class LiveWeb(
         /** FRMCS KPI line from Talk (setup/floor ms vs 1000/150 targets). */
         @JavascriptInterface fun onKpi(text: String) =
             host.runOnUiThread { kpiText = text; TTStore.put(host, "talk_kpi", text) }
+        /** LAN off-network transport bound to derived L2 group/multicast. */
+        @JavascriptInterface fun lanStart(topicHash: String, group: String, port: Int): Boolean =
+            lanTransport.start(topicHash, group, port)
+        @JavascriptInterface fun lanSend(topicHash: String, payload: String): Boolean =
+            lanTransport.send(topicHash, payload)
+        @JavascriptInterface fun lanStop() = lanTransport.stop()
         /** PTT state -> floating button text/colour on every tab. */
         @JavascriptInterface fun onPttState(state: String) =
             host.runOnUiThread { pttState = state; host.onPttState(state) }
@@ -281,6 +305,13 @@ class LiveWeb(
         if (loaded) webView.evaluateJavascript(
             "window.TTTalk && TTTalk.preset(${JSONObject.quote(text)}, $emergency)", null)
     }
+    /** Talk opened / app foreground: prewarm signaling + mic standby. */
+    fun prewarm() {
+        loadIfReady()
+        if (loaded) webView.evaluateJavascript(
+            "window.TTTalk && TTTalk.prewarm()", null)
+    }
+
     fun join(code: String) {
         val c = TalkCodes.normalize(code)
         if (loaded) webView.evaluateJavascript(
@@ -309,6 +340,12 @@ class TalkScreen(host: MainActivity) : Screen(host) {
         13f, Palette.MUTED,
     )
     private val codeText = host.ui.text("", 15f, Palette.TEXT, Ui.Weight.BOLD)
+    private val offnetText = host.ui.text(
+        "Off-network: LAN / Wi-Fi Direct group floor + emergency " +
+            "(derived test L2 group + multicast in Talk below). " +
+            "Consumer equivalent — not carrier ProSe PC5.",
+        13f, Palette.MUTED,
+    )
     private val web = LiveWeb(
         host, mode = "talk",
         initialCode = TalkCodes.normalize(TTStore.get(host, "talk_code")),
@@ -345,12 +382,27 @@ class TalkScreen(host: MainActivity) : Screen(host) {
                     weighted = true,
                 ),
             ),
+            host.ui.card(
+                offnetText,
+                host.ui.hstack(10,
+                    host.ui.button("Wi-Fi Direct group", Ui.Btn.SECONDARY, 50) {
+                        web.wifiDirect.createGroup()
+                    },
+                    host.ui.button("Join Wi-Fi Direct", Ui.Btn.SECONDARY, 50) {
+                        web.wifiDirect.discoverAndConnect()
+                    },
+                    host.ui.button("PC5 check", Ui.Btn.SECONDARY, 50) {
+                        offnetText.text = Pc5Capability.check(host).summary()
+                    },
+                    weighted = true,
+                ),
+            ),
             webLayout(host, web, 760),
         )
     }
 
     override fun onShow() {
-        web.loadIfReady()
+        web.prewarm()
         web.joinIfDifferent(TTStore.get(host, "talk_code"))
         routeText.text = "Audio route: " + AudioRoute.start(host, "talk")
         val c = TalkCodes.normalize(TTStore.get(host, "talk_code"))
@@ -479,7 +531,7 @@ class GroupScreen(host: MainActivity) : Screen(host) {
     }
 
     override fun onShow() {
-        web.loadIfReady()
+        web.prewarm()
         web.joinIfDifferent(TTStore.get(host, "group_code"))
         codeText.text = currentCode()
         routeText.text = "Audio route: " + AudioRoute.start(host, "group")
