@@ -36,6 +36,7 @@ button:active{transform:scale(.99)}button:disabled{opacity:.45}
 .presetGrid button{min-height:64px;font-size:17px;padding:12px 8px}
 .presetGrid button.emg{background:var(--bad);color:#fff}
 details{margin-top:12px}summary{cursor:pointer;font-weight:700;padding:12px 4px;font-size:16px}
+.resultPanel{display:none;margin-top:8px;padding:12px;border:2px solid var(--acc);border-radius:12px;background:#0e2a1a;color:var(--txt);font-size:14px;line-height:1.5;word-break:break-word}
 .badge{font-size:11px;border:1px solid var(--line);border-radius:99px;padding:2px 8px;color:var(--mut)}
 </style></head><body>
 <h1 id="title">Live Talk</h1>
@@ -65,7 +66,7 @@ details{margin-top:12px}summary{cursor:pointer;font-weight:700;padding:12px 4px;
   <div class="row" style="margin-top:8px"><button id="loopbackBtn">Loopback test (floor + audio)</button>
   <button id="proseBtn">ProSe test (LAN equivalent)</button></div>
   <div id="loopback" class="small"></div>
-  <div id="prose" class="small"></div>
+  <div id="prose" class="resultPanel" role="status"></div>
   <div id="codec" class="small">Codec Opus mono 32kbps DTX/FEC ptime 20ms · jitter 20-60ms · AMR-WB/EVS IMS only (disabled) · net online</div>
   <h2>Riders (<span id="count">1</span>/12) <span class="badge">tap rider = private call</span></h2><div id="roster"></div>
   <button id="ptt">HOLD TO TALK</button>
@@ -123,7 +124,7 @@ const kpi={joinStart:0,liveMs:null,pttDownAt:0,floorMs:null,retries:0,mode:"onli
   authMs:null,preauth:false,mediaMs:null,iceMs:null,iceCands:0,mediaWarm:false};
 let floorRetryTimer=null,floorRetryAttempt=0,lastFloorSend=null;
 function renderKpi(){const el=$("kpi");if(!el)return;
-  el.textContent="KPI setup "+(kpi.liveMs==null?"—":kpi.liveMs+"ms")+"/1000ms · floor "+
+  el.textContent="KPI setup "+(kpi.liveMs==null?(kpi.joinStart?(Date.now()-kpi.joinStart)+"ms… joining":"—"):kpi.liveMs+"ms")+"/1000ms · floor "+
     (kpi.floorMs==null?"—":kpi.floorMs+"ms")+"/150ms · retries "+kpi.retries+" · "+kpi.mode;
   const el2=$("kpi2");
   if(el2){const part=(label,v)=>v==null?"":label+" "+v+"ms";
@@ -202,7 +203,9 @@ function deriveProseCfg(hash){
     multicastIpv6:"ff02::"+hash.slice(-8,-4)+":"+hash.slice(-4),
     multicastIpv4:"239."+(b(20)%256)+"."+b(22)+"."+b(24),
     port:47821};}
-function renderProse(extra){const el=$("prose");if(!el||!proseCfg)return;
+function renderProse(extra){const el=$("prose");if(!el)return;el.style.display="block";
+  if(!proseCfg){el.textContent="ProSe test (LAN/Wi-Fi Direct equivalent, not carrier PC5)"+
+    (extra?" · "+extra:" · join a channel first");return;}
   el.textContent="ProSe test (LAN/Wi-Fi Direct equivalent, not carrier PC5) · L2 group "+
     proseCfg.l2GroupId+" · multicast "+proseCfg.multicastIpv6+" / "+proseCfg.multicastIpv4+
     ":"+proseCfg.port+" · mode "+kpi.mode+(kpi.lan?" · LAN transport on":" · LAN transport off")+
@@ -278,6 +281,7 @@ function raceBrokers(onWinner){
       if(!settled&&socks.length===0)onWinner(null,"");};
   }
   if(!socks.length)onWinner(null,"");
+  setTimeout(()=>{if(!settled){settled=true;for(const o of socks)closeSock(o);onWinner(null,"");}},4000);
   return socks;
 }
 function prewarmSignaling(){
@@ -642,7 +646,7 @@ async function join(c){const tapAt=Date.now();c=normalizeCode(c);
   key=auth.key;topicHash=auth.hash;topic="tt-talk/v2/"+auth.hash;
   kpi.authMs=Date.now()-authT0;
   prewarmMedia();
-  proseCfg=deriveProseCfg(hash);
+  proseCfg=deriveProseCfg(auth.hash);
   kpi.keyMs=Date.now()-tapAt;renderKpi();renderProse();
   /* Bind LAN/Wi-Fi Direct floor+emergency arbitration to the derived
      L2 group / multicast (test equivalent, not carrier PC5). */
@@ -650,7 +654,11 @@ async function join(c){const tapAt=Date.now();c=normalizeCode(c);
     try{kpi.lan=!!AndroidTalk.lanStart(topicHash,proseCfg.multicastIpv4,proseCfg.port);}
     catch(e){kpi.lan=false;}
     renderKpi();renderProse();}
-  applyMic();renderRoster();connectMqtt();
+  applyMic();renderRoster();connectMqtt();renderKpi();
+  const joinTick=setInterval(()=>{if(!joined||wsLive){clearInterval(joinTick);renderKpi();return;}
+    renderKpi();
+    if(Date.now()-tapAt>3000)setStatus("Joining channel <b>"+esc(code)+"</b>… signaling slow ("+
+      (Date.now()-tapAt)+"ms) — LAN/off-network path ready, retrying brokers.");},500);
   clearInterval(helloTimer);helloTimer=setInterval(sendHello,5000);
   clearInterval(expireTimer);expireTimer=setInterval(()=>{const now=Date.now();
     for(const[id,p]of[...peers])if(now-p.last>16000){if(floorHolder===id)setFloor(null,0,[]);removePeer(id);}
@@ -877,12 +885,20 @@ window.TTTalk={join,leave,normalizeCode,genCode,myId:()=>myId,code:()=>code,vers
     handlePayload(payload);return true;},
   prose:()=>proseCfg?Object.assign({},proseCfg,{mode:kpi.mode,lan:kpi.lan}):null,
   async proseTest(){const t0=Date.now();
-    if(!joined||!proseCfg){renderProse("join a channel first");return null;}
-    await send({t:"data",kind:"status",text:"ProSe LAN test ping · "+proseCfg.l2GroupId});
-    const ms=Date.now()-t0;
-    renderProse("test sent in "+ms+"ms · floor "+(kpi.floorMs==null?"—":kpi.floorMs+"ms")+
-      "/150ms · setup "+(kpi.liveMs==null?"—":kpi.liveMs+"ms")+"/1000ms");
-    return Object.assign({},proseCfg,{mode:kpi.mode,lan:kpi.lan,sendMs:ms});},
+    try{
+      if(!proseCfg&&code){const a=await prederiveAuth(code);proseCfg=deriveProseCfg(a.hash);}
+      renderProse("testing…");
+      const el=$("prose");if(el&&el.scrollIntoView)el.scrollIntoView({block:"nearest"});
+      if(!joined||!proseCfg){renderProse("join a channel first · setup "+
+        (kpi.joinStart?(Date.now()-kpi.joinStart)+"ms":"—"));return null;}
+      await send({t:"data",kind:"status",text:"ProSe LAN test ping · "+proseCfg.l2GroupId});
+      const ms=Date.now()-t0;
+      renderProse("RESULT test sent in "+ms+"ms · signaling "+(wsLive?"live":"offline/LAN only")+
+        " · floor "+(kpi.floorMs==null?"—":kpi.floorMs+"ms")+"/150ms · setup "+
+        (kpi.liveMs==null?(Date.now()-kpi.joinStart)+"ms (joining)":kpi.liveMs+"ms")+"/1000ms");
+      return Object.assign({},proseCfg,{mode:kpi.mode,lan:kpi.lan,sendMs:ms});
+    }catch(e){renderProse("RESULT error: "+(e&&e.message||e)+" · mode "+kpi.mode+
+      " · setup "+(kpi.liveMs==null?"—":kpi.liveMs+"ms")+"/1000ms");return null;}},
   kpi:()=>Object.assign({},kpi),
   codec:()=>Object.assign({},CODEC),
   loopback:()=>loopbackTest(),
