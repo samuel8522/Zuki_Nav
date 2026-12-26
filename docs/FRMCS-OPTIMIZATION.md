@@ -72,6 +72,14 @@ profile, 5QI policy, licence choice. Native threads would attach via
 `pj_jni_attach_jvm`; PTT key-down forwards through the zero-copy
 `SipEngine.pttKeyDown()` boundary.
 
+PTT key-down runs on a dedicated listener thread (`PttDirectPath`,
+bypassing the general dispatcher; only the WebView call hops to the UI
+thread) and the mic track + AudioContext are pre-warmed in standby at
+page load, so key-down has no `getUserMedia`/audio warm-up. The future
+JNI layer mirrors this as `SipEngine.nativeSendFloorRequest()` invoked
+directly on the listener thread with `preOpenOboeStandby()` holding the
+Oboe stream open.
+
 ## Verification
 KPI line in Talk shows measured setup/floor times on the phone — that
 is the proof, not this document. Two-phone same-code test still decides

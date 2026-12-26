@@ -27,6 +27,7 @@ import android.widget.LinearLayout
 import com.th4rv4.zukinav.R
 import com.th4rv4.zukinav.service.DashService
 import com.th4rv4.zukinav.talk.FrmcsNetworkMonitor
+import com.th4rv4.zukinav.talk.PttDirectPath
 import com.th4rv4.zukinav.talk.RideAssistant
 import com.th4rv4.zukinav.talk.RideSnapshot
 import com.th4rv4.zukinav.talk.TalkCodes
@@ -254,10 +255,20 @@ class LiveWeb(
     fun leave() {
         if (loaded) webView.evaluateJavascript("window.TTTalk && TTTalk.leave()", null)
     }
-    /** Floating PTT (any tab): hold/release, preset short messages, emergency. */
+    /**
+     * Floating PTT (any tab): direct listener-thread path, bypassing the
+     * general dispatcher; only the WebView call hops to the UI thread.
+     */
     fun externalPtt(down: Boolean) {
-        if (loaded) webView.evaluateJavascript(
-            "window.TTTalk && TTTalk.externalPtt($down)", null)
+        if (!loaded) return
+        val action = {
+            host.runOnUiThread {
+                webView.evaluateJavascript(
+                    "window.TTTalk && TTTalk.externalPtt($down)", null,
+                )
+            }
+        }
+        if (down) PttDirectPath.keyDown(action) else PttDirectPath.keyUp(action)
     }
     fun preset(text: String, emergency: Boolean = false) {
         if (loaded) webView.evaluateJavascript(

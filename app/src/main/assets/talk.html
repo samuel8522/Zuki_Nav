@@ -388,6 +388,13 @@ function addDataItem(m){dataItems.unshift(m);
     if(g.kind==="photo"&&g.photo)body=esc(g.text||"Photo")+'<br><img src="'+g.photo+'">';
     return "<div><b>"+esc(g.name||"Rider")+"</b> "+body+'<br><span class="small">'+new Date(g.ts||Date.now()).toLocaleTimeString()+"</span></div>";}).join("");}
 /* ---- join / leave ---- */
+/* Standby prewarm (Oboe-stream equivalent): mic track pre-acquired and
+   held disabled, AudioContext created, so PTT key-down has no warm-up. */
+let standbyReady=false;
+async function prewarmStandby(){if(standbyReady)return;
+  try{const C=window.AudioContext||window.webkitAudioContext;
+    if(C&&!chime.ctx)chime.ctx=new C();}catch(e){}
+  if(await acquireMic())standbyReady=true;}
 async function acquireMic(){if(localStream)return true;
   try{localStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
     localStream.getAudioTracks().forEach(t=>t.enabled=false);return true;}
@@ -530,6 +537,7 @@ function broadcastGroup(kind){const text=$("groupText").value.trim();if(!text)re
   addGroupItem(Object.assign({name:myName,ts:Date.now()},m));$("groupText").value="";}
 window.addEventListener("online",()=>{if(!joined)return;connectMqtt();restartAllIce();sendHello();});
 document.addEventListener("visibilitychange",()=>{if(!document.hidden&&joined){sendHello();connectMqtt();}});
+if(window.AndroidTalk||(CONFIG&&CONFIG.code))prewarmStandby();
 if(CONFIG){mode=CONFIG.mode||"talk";
   if(mode==="group"){$("title").textContent="Group Ride Live";}
   if(CONFIG.name)$("name").value=CONFIG.name;

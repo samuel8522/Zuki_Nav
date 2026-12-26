@@ -53,5 +53,12 @@ interface SipEngine {
     /** Zero-copy PTT key-down/up floor trigger from the UI/helmet button. */
     fun pttKeyDown()
     fun pttKeyUp()
+    /**
+     * JNI hardware PTT key-down: invoked directly on the listener thread,
+     * bypassing the dispatcher, calling native sendFloorRequest.
+     */
+    fun nativeSendFloorRequest()
+    /** Pre-open the Oboe audio stream in standby: no warm-up at key-down. */
+    fun preOpenOboeStandby()
     fun onFloorGranted(callback: (holderId: String) -> Unit)
 }
