@@ -296,7 +296,7 @@ class FuelScreen(host: MainActivity) : Screen(host) {
 
     companion object {
         const val ACCURACY_NOTE =
-            "Zuki Nav works out mileage and range from the fuel bars and the ODO, not from a fuel sensor, so the " +
+            "StormTrail works out mileage and range from the fuel bars and the ODO, not from a fuel sensor, so the " +
                 "numbers are rough at first: the first tank is an estimate from the tank size.\n\n" +
                 "Range is learned from the moment each bar drops, which the app only sees while it is connected. " +
                 "Rides without the app still count towards km/l (the ODO keeps counting) but not towards range, and " +

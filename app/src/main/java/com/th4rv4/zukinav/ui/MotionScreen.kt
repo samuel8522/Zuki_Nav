@@ -10,6 +10,7 @@ import android.widget.Switch
 import android.widget.TextView
 import com.th4rv4.zukinav.R
 import com.th4rv4.zukinav.motion.MotionRecorder
+import com.th4rv4.zukinav.motion.GyroCalibration
 import com.th4rv4.zukinav.motion.MotionStore
 import com.th4rv4.zukinav.motion.RideMotion
 import com.th4rv4.zukinav.trips.Trip
@@ -66,6 +67,23 @@ class MotionScreen(host: MainActivity) : Screen(host) {
             else -> "Raw readings will be saved while a ride is measured"
         })
     }
+    private val calibration = GyroCalibration(host)
+    private val calibrationNote = ui.text(GyroCalibration.status(host), 13f, Palette.MUTED)
+    private val calibrateButton = ui.button("Calibrate Lean / Gyro Zero") {
+        calibrationNote.text = "Measuring for 4 seconds. Bike parked, engine off, phone fixed and still."
+        calibration.start { result -> calibrationNote.text = result; host.toast(result) }
+    }
+    private val calibrationCard = ui.card(
+        ui.text("Parked calibration", 15f, Palette.TEXT, Ui.Weight.MEDIUM),
+        ui.text("Keep the bike parked safely, engine off, and the phone still in its mount. Corrects gyro drift, not an artificial lean-angle offset. Applies on the next recording.", 12f, Palette.MUTED),
+        calibrationNote,
+        calibrateButton,
+        ui.button("Reset manual zero") {
+            calibration.cancel(); GyroCalibration.clear(host)
+            calibrationNote.text = "Reset. Automatic correction will apply on the next recording."
+        },
+        gapDp = 8,
+    )
     private var syncing = false
     private var lastTrip: Trip? = null
     private var brakeTrip: Trip? = null
@@ -132,6 +150,7 @@ class MotionScreen(host: MainActivity) : Screen(host) {
             barsCard,
             ui.sectionHeader(R.drawable.ic_sec_gauge, "Motion Settings"),
             ui.listCard(motionRow, rawRow),
+            calibrationCard,
             healthCard,
             ui.infoNote("How Lean Is Worked Out") {
                 host.showInfo(
@@ -174,6 +193,8 @@ class MotionScreen(host: MainActivity) : Screen(host) {
     }
 
     override fun onHide() {
+        calibration.cancel()
+        calibrationNote.text = GyroCalibration.status(host)
         TripStore.removeListener(changed)
     }
 

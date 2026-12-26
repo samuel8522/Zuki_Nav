@@ -23,12 +23,12 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.th4rv4.zukinav"
+        applicationId = "app.throttletrail.rider"
         minSdk = 29
         targetSdk = 35
         // CI passes -PappVersionName / -PappVersionCode from the git tag.
-        versionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 4
-        versionName = (project.findProperty("appVersionName") as String?) ?: "0.4.0-throttletrail"
+        versionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 9
+        versionName = (project.findProperty("appVersionName") as String?) ?: "0.5.0-alpha"
     }
 
     signingConfigs {

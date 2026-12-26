@@ -111,6 +111,8 @@ class MainActivity : Activity() {
      * Volume/music keys are never hijacked.
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // StormTrail Talk hardware PTT (assigned key) takes precedence on its screen.
+        if (resumed && hasWindowFocus() && (current as? TrailTalkScreen)?.handleHardwareKey(event) == true) return true
         val isPttKey = event.keyCode == KeyEvent.KEYCODE_HEADSETHOOK ||
             event.keyCode == 229 // KEYCODE_PTT on dedicated PTT devices
         if (isPttKey) {
@@ -228,6 +230,7 @@ class MainActivity : Activity() {
         bluetoothSheet?.dismiss()
         locationSheet?.dismiss()
         Updater.removeListener(launchCheckListener)
+        (screens["trailtalk"] as? TrailTalkScreen)?.dispose()
         super.onDestroy()
     }
 
@@ -286,6 +289,11 @@ class MainActivity : Activity() {
         if (!Wake.isSetUp(this)) return
         AppLog.d("Wake", "App opened while asleep, looking for the bike")
         DashService.start(this)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) (current as? TrailTalkScreen)?.releaseHardwareKey()
     }
 
     override fun onPause() {
@@ -429,7 +437,7 @@ class MainActivity : Activity() {
         if (current is TripDetailScreen) backFromTrip()
         else if (current is StopsScreen) showTrip((current as StopsScreen).tripId)
         else if (current is DashTestScreen) showSettingsPage(SettingsScreen.PAGE_TROUBLESHOOTING)
-        else if (current is TalkScreen || current is SpeedoScreen || current is GroupScreen ||
+        else if (current is TalkScreen || current is TrailTalkScreen || current is SpeedoScreen || current is GroupScreen ||
             current is AiScreen || current is HelmetScreen || current is MemoriesScreen ||
             current is ExpensesScreen) showTab(Tab.EXPLORE)
         else if (current is AboutScreen || current is SettingsPage || current is SetupScreen) showTab(Tab.EXPLORE) else {
@@ -850,6 +858,8 @@ class MainActivity : Activity() {
     fun showDashTest() = swapTo(screen("dash") { DashTestScreen(this) })
     fun showGroup() = swapTo(screen("group") { GroupScreen(this) })
     fun showTalk() = swapTo(screen("talk") { TalkScreen(this) })
+    /** StormTrail Talk: Voice/Video/Data groups, directory sync, hardware PTT. */
+    fun showTrailTalk() = swapTo(screen("trailtalk") { TrailTalkScreen(this) })
     fun showSpeedo() = swapTo(screen("speedo") { SpeedoScreen(this) })
     fun showSettingsTab() = swapTo(screen("settings") { SettingsScreen(this) })
     fun showAi() = swapTo(AiScreen(this))
@@ -1065,6 +1075,7 @@ class MainActivity : Activity() {
                         grantResults[0] == PackageManager.PERMISSION_GRANTED,
                 )
             }
+            113 -> (screens["trailtalk"] as? TrailTalkScreen)?.finishMediaPermission()
             REQ_CONTACTS -> {
                 if (hasContactsPermission()) prefs.contactsDenials = 0
                 else if (grantResults.isNotEmpty()) prefs.contactsDenials = prefs.contactsDenials + 1

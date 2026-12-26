@@ -166,6 +166,7 @@ object MotionRecorder {
         private var gaps = 0
         private var maxGapMs = 0L
         private var bias = 0.0
+        private var manualGyroZero = DoubleArray(3)
         private var biasStops = 0
         private var yawLp = 0.0
         private var gyroTurn = 0.0          // radians turned since the last fix
@@ -244,6 +245,8 @@ object MotionRecorder {
             this.sm = sm
             val rv = sm?.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
             val gyro = sm?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+            manualGyroZero = GyroCalibration.read(c, gyro)
+            bias = 0.0; biasStops = 0
             val linSensor = sm?.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
             val acc = sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
             accelSensor = acc
@@ -272,6 +275,7 @@ object MotionRecorder {
                 AppLog.d("Motion", "GPS off or not allowed: no lean or g-force this time")
             }
             if (Prefs(c).motionRaw) openRaw()
+            if (manualGyroZero.any { it != 0.0 }) rawNote("parked manual gyro zero applied; residual auto-calibrated")
         }
 
         /** The switch was flipped while a ride is being measured. */
@@ -430,7 +434,7 @@ object MotionRecorder {
             }
             lastGyroNs = t
             gyroN++
-            val gx = e.values[0].toDouble(); val gy = e.values[1].toDouble(); val gz = e.values[2].toDouble()
+            val gx = e.values[0].toDouble() - manualGyroZero[0]; val gy = e.values[1].toDouble() - manualGyroZero[1]; val gz = e.values[2].toDouble() - manualGyroZero[2]
             gravity.onGyro(t, gx, gy, gz)
             if (!hasR || dt <= 0 || dt > 1.0) return
             // Turning around the world's vertical: the third row of the rotation matrix.

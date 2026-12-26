@@ -143,9 +143,10 @@ class ExploreScreen(host: MainActivity) : Screen(host) {
         val plan = TTStore.get(host, "plan")
         return host.page(
             host.ui.title("Explore"),
-            host.ui.text("ThrottleTrail · Suzuki V-Strom SX 250", 13f, Palette.MUTED),
+            host.ui.text("StormTrail · Suzuki V-Strom SX 250", 13f, Palette.MUTED),
             grid(host,
                 tile(host, R.drawable.ic_sec_message, "Talk") { host.showTalk() },
+                tile(host, R.drawable.ic_tt_talk, "Storm Talk") { host.showTrailTalk() },
                 tile(host, R.drawable.ic_tab_dash, "Cluster Dash") { host.showTab(MainActivity.Tab.LIVE) },
                 tile(host, R.drawable.ic_sec_route, "Plan Trip") { planTrip() },
                 tile(host, R.drawable.ic_sec_phone, "SOS Test") { showSosTest(host) },

@@ -120,7 +120,7 @@ class SettingsScreen(host: MainActivity) : Screen(host) {
                 menuRow(PAGE_TROUBLESHOOTING, R.drawable.ic_sec_wrench, "Troubleshooting"),
                 menuRow(null, R.drawable.ic_heart, "About & Support") { host.showAbout() },
             ),
-            ui.text("Zuki Nav ${host.versionName()} · Unofficial, not affiliated with Suzuki", 12f, Palette.MUTED)
+            ui.text("StormTrail ${host.versionName()} · Unofficial Suzuki companion", 12f, Palette.MUTED)
                 .apply { gravity = Gravity.CENTER },
         )
         (noResults.parent as? android.view.ViewGroup)?.let { box ->
@@ -638,8 +638,7 @@ class SettingsScreen(host: MainActivity) : Screen(host) {
     )
 
     private fun updatesPage(): SettingsPage {
-        val updates = UpdatesSection(host)
-        return SettingsPage(host, "Updates", updates.views, showHook = { updates.onShow() }, hideHook = { updates.onHide() })
+        return SettingsPage(host, "Updates", listOf(ui.text("StormTrail uses independent signed builds. Install updates only from your trusted private release.")))
     }
 
     private fun backupPage(): SettingsPage {

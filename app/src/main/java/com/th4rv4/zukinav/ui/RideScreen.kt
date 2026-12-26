@@ -85,7 +85,7 @@ class RideScreen(host: MainActivity) : Screen(host) {
     private val bondedCard = ui.card(
         ui.text("Bike Paired In Android Settings", 14f, Palette.WARN, Ui.Weight.BOLD),
         ui.text(
-            "The dash won't let Zuki Nav connect while the bike is paired in your phone's Bluetooth settings. " +
+            "The dash won't let StormTrail connect while the bike is paired in your phone's Bluetooth settings. " +
                 "Tap here, open the bike there and tap Forget (or Unpair).",
             12f, Palette.TEXT_SOFT,
         ),

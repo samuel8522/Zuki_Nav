@@ -1,3 +1,7 @@
+# StormTrail Android (private alpha)
+
+Independent Suzuki V-Strom companion based on the MIT-licensed Zuki Nav source. See [STORMTRAIL.md](STORMTRAIL.md) for the changes, limits and parked test procedure. Original upstream documentation follows for attribution and reference.
+
 <div align="center">
   <img src="docs/readme/icon.png" alt="Zuki Nav app icon" width="96">
   <h1>Zuki Nav</h1>

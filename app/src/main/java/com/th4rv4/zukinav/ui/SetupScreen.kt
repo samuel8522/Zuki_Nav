@@ -42,7 +42,7 @@ class SetupScreen(host: MainActivity) : Screen(host) {
             addView(ui.vstack(
                 2,
                 ui.caption("First Run", color = Palette.ACCENT_SOFT),
-                ui.title("Set Up Zuki Nav"),
+                ui.title("Set Up StormTrail"),
             ))
         }
         val intro = ui.vstack(
@@ -153,7 +153,7 @@ class SetupScreen(host: MainActivity) : Screen(host) {
             ),
             ui.row(
                 "Remove Ride Connect",
-                if (rcInstalled) "Suzuki's app grabs the dash and can cut Zuki Nav off mid-ride. The dash takes one phone app at a time"
+                if (rcInstalled) "Suzuki's app grabs the dash and can cut StormTrail off mid-ride. The dash takes one phone app at a time"
                 else "The dash takes one phone app at a time",
                 if (rcInstalled) {
                     ui.button("Uninstall", Ui.Btn.WARN, 36) { host.uninstallRideConnect() }.apply {

@@ -10,3 +10,12 @@ captures/
 !app/debug.keystore
 *.jks
 /simtest/
+
+# Private/local build output; never publish signing keys, rider logs or exports.
+.buildtools/
+.gradle-local/
+*.apk
+*.idsig
+*.jks
+*.zip
+ride-backups/

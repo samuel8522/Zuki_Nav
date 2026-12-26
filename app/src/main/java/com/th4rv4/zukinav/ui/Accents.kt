@@ -30,12 +30,13 @@ object Accents {
     )
 
     const val WALLPAPER = "wallpaper"
-    const val DEFAULT = "aurora"
+    const val DEFAULT = "trail"
 
     private fun c(vararg v: Long) = IntArray(v.size) { v[it].toInt() }
     private val WHITE = 0xFFFFFFFF.toInt()
 
     val presets: List<Preset> = listOf(
+        Preset("trail", "Throttle Red", c(0xFFE63038, 0xFFFF7562, 0xFFFFC56B), c(0xFFB91C2A, 0xFFD34B36, 0xFFAC6B23), WHITE),
         Preset("aurora", "Aurora", c(0xFF2D6BFF, 0xFF7FE0FF, 0xFFFF4F8B), c(0xFF2D6BFF, 0xFF1FA0D6, 0xFFE0336F), WHITE),
         Preset("ember", "Ember", c(0xFFFF3D2E, 0xFFFF8A3D, 0xFFFFC24A), c(0xFFE02A1C, 0xFFEC6A16, 0xFFD08F0C), WHITE),
         Preset("viridian", "Viridian", c(0xFF00A884, 0xFF3DE0B5, 0xFFB6F36A), c(0xFF00866A, 0xFF10A487, 0xFF5E9A16), WHITE),
