@@ -158,11 +158,11 @@ class LiveWeb(
         @JavascriptInterface fun copy(text: String) =
             host.runOnUiThread { copyToClipboard(host, "ThrottleTrail code", text) }
         @JavascriptInterface fun onJoined(code: String, name: String, role: String) =
-            host.runOnUiThread { joinedCode = code; onJoined(code) }
+            host.runOnUiThread { joinedCode = code; this@LiveWeb.onJoined(code) }
         @JavascriptInterface fun onLeave() =
             host.runOnUiThread { AudioRoute.stop(host) }
         @JavascriptInterface fun onGroup(kind: String, text: String, name: String) =
-            host.runOnUiThread { onGroup(kind, text, name) }
+            host.runOnUiThread { this@LiveWeb.onGroup(kind, text, name) }
     }
 
     fun loadIfReady() {
