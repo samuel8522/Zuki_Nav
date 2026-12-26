@@ -147,6 +147,8 @@ class ExploreScreen(host: MainActivity) : Screen(host) {
             grid(host,
                 tile(host, R.drawable.ic_sec_message, "Talk") { host.showTalk() },
                 tile(host, R.drawable.ic_tt_talk, "Storm Talk") { host.showTrailTalk() },
+                tile(host, R.drawable.ic_globe, "Space") { host.showSpaceHub() },
+                tile(host, R.drawable.ic_sec_route, "Live GPS") { host.showLiveGps() },
                 tile(host, R.drawable.ic_tab_dash, "Cluster Dash") { host.showTab(MainActivity.Tab.LIVE) },
                 tile(host, R.drawable.ic_sec_route, "Plan Trip") { planTrip() },
                 tile(host, R.drawable.ic_sec_phone, "SOS Test") { showSosTest(host) },
@@ -408,7 +410,7 @@ fun ttHomeCard(host: MainActivity): View {
             ui.text("Mileage ${mileage.average?.let { String.format(java.util.Locale.US, "%.1f km/L", it) } ?: "—"} · $petrol", 14f, Palette.TEXT_SOFT),
             ui.text("Drive export: ${host.prefs.backupStatus ?: if (host.prefs.backupFolder != null) "folder set, exports after every trip" else "pick Drive folder in Settings"}", 13f, Palette.MUTED),
         ),
-        ui.button("● Start ride (GPS)", Ui.Btn.PRIMARY, 56) { host.showTab(MainActivity.Tab.LIVE) },
+        ui.button("● Start ride (GPS)", Ui.Btn.PRIMARY, 56) { host.showLiveGps() },
         grid(host,
             tile(host, R.drawable.ic_sec_message, "Talk") { host.showTalk() },
             tile(host, R.drawable.ic_sec_phone, "SOS") { showSosTest(host) },
@@ -428,6 +430,7 @@ fun ttHomeCard(host: MainActivity): View {
             },
             ui.navRow("Merge rides", "Previous") { host.showTab(MainActivity.Tab.PREVIOUS) },
             ui.navRow("Add fuel", "Garage") { host.showFuel() },
+            ui.navRow("ThrottleTrail Space features", "›") { host.showSpaceHub() },
         ),
     )
 }

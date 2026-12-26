@@ -251,3 +251,35 @@ sync, private duplex calls, hardware PTT, voice foreground service, parked
 gyro calibration) is reachable from Explore > Storm Talk. Both Talk engines
 coexist; they are separate protocols and do not interoperate with each other.
 Not phone-verified; parked two-phone test still required.
+
+## ThrottleTrail Space features in Android (local equivalents)
+Spec: throttletrail-space-complete.md (v57). EXCEPTION honoured: NO
+bottom-right floating Talk/PTT button or overlay anywhere (v53 revert);
+Talk via home Talk tile, Explore Talk/Storm Talk, Live GPS Talk button,
+and Talk-screen PTT/presets only. Emergency preset banner remains.
+Covered on-device: 5 tabs + tab resize 80-140%; home range/bars/ODO/
+mileage/petrol-per-km/totals/last ride/Start GPS/Talk/SOS/Drive card/
+Upload-Export-Merge-AddFuel; Previous + trip detail (route/speed/lean/
+temp/altitude series in backup), merge, import centre (GPX/KML/CSV/JSON/
+Maps link paste preview+dedupe); Live GPS start/pause/resume/finish,
+segments, recovery, destination, live stops, GPX export, parking;
+Explore (Talk/Storm Talk/Space/Live GPS/Cluster/Plan/SOS/nearby/Expenses/
+Speedo/Group/Memories/AI/Helmet/Music/route ideas/weather/petrol price);
+Garage fuel/service/maintenance template/documents masked last-4/
+emergency contacts/profile/thermals/motion/papers; Talk v2 + Storm Talk
+Voice/Video/Data, presets 26, floor/priority/private/emergency, KPI/Opus;
+backup zip import/export + Drive SAF auto-export/retry; SOS TEST log;
+notifications, checklist, reservations, receipts, trip log/story.
+Space-only server features that cannot run inside Android, with local
+equivalent: durable DB/blob storage -> TTStore/TripStore/FuelStore/files;
+90 server actions -> on-device CRUD screens; same-origin Talk relay +
+voice rooms/seats/signals -> MQTT/WebRTC Talk v2 + Storm directory sync;
+owner-email crash alerts -> TEST log + share sheet, contacts never
+auto-notified; Drive event webhook/Zapier pull -> Drive SAF folder
+auto-export + manual Refresh/export (no public webhook in app);
+shared-viewer access routing/document redaction -> single-owner phone,
+documents masked locally, nothing shared; AI web-search assistant ->
+in-app AI screen (honest offline limits); fuel/invoice photo extraction
+-> manual confirm-before-save entry with gallery photo kept on phone;
+petrol-price web lookup -> last-receipt fallback + labelled web search.
+Not phone-verified; parked two-phone Talk + GPS test still required.

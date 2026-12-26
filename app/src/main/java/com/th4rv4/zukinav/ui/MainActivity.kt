@@ -49,7 +49,6 @@ class MainActivity : Activity() {
     private lateinit var content: FrameLayout
     private lateinit var tabBar: LinearLayout
     private lateinit var tabDock: FrameLayout
-    private var pttFab: TextView? = null
     private var presetBanner: TextView? = null
     private var presetTts: TextToSpeech? = null
     private var navInset = 0
@@ -107,7 +106,7 @@ class MainActivity : Activity() {
     /**
      * Hardware PTT key path: helmet/headset hook or dedicated PTT key
      * (keycode 229 on PTT handsets) drives the same direct listener-thread
-     * floor request as the floating PTT, only while Talk/Group is joined.
+     * floor request as Talk-screen PTT, only while Talk/Group is joined.
      * Volume/music keys are never hijacked.
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -439,7 +438,10 @@ class MainActivity : Activity() {
         else if (current is DashTestScreen) showSettingsPage(SettingsScreen.PAGE_TROUBLESHOOTING)
         else if (current is TalkScreen || current is TrailTalkScreen || current is SpeedoScreen || current is GroupScreen ||
             current is AiScreen || current is HelmetScreen || current is MemoriesScreen ||
-            current is ExpensesScreen) showTab(Tab.EXPLORE)
+            current is ExpensesScreen || current is SpaceHubScreen || current is SpaceListScreen ||
+            current is ProfileScreen || current is DocumentsScreen || current is LayoutScreen ||
+            current is ParkingScreen || current is WeatherPetrolScreen || current is LiveGpsScreen ||
+            current is ImportMergeScreen) showTab(Tab.EXPLORE)
         else if (current is AboutScreen || current is SettingsPage || current is SetupScreen) showTab(Tab.EXPLORE) else {
             @Suppress("DEPRECATION")
             super.onBackPressed()
@@ -470,11 +472,13 @@ class MainActivity : Activity() {
                 isFocusable = true
                 contentDescription = tab.label
                 background = ui.pressable(Palette.NAV_BG, 20)
-                addView(ui.icon(tab.icon, 22, Palette.MUTED), LinearLayout.LayoutParams(ui.dp(22), ui.dp(22)))
+                val scalePct = TTStore.getInt(this@MainActivity, "tab_scale_pct", 100).coerceIn(80, 140)
+                val iconDp = (22 * scalePct / 100).coerceAtLeast(14)
+                addView(ui.icon(tab.icon, iconDp, Palette.MUTED), LinearLayout.LayoutParams(ui.dp(iconDp), ui.dp(iconDp)))
                 if (tab == Tab.LIVE) {
                     background = ui.rounded(android.graphics.Color.rgb(220, 38, 38), 20)
                 }
-                addView(ui.text(tab.label, 11f, Palette.MUTED, Ui.Weight.MEDIUM).apply { gravity = Gravity.CENTER })
+                addView(ui.text(tab.label, 11f * TTStore.getInt(this@MainActivity, "tab_scale_pct", 100).coerceIn(80, 140) / 100f, Palette.MUTED, Ui.Weight.MEDIUM).apply { gravity = Gravity.CENTER })
                 setOnClickListener { showTab(tab) }
             }
             tabBar.addView(item, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -489,7 +493,7 @@ class MainActivity : Activity() {
         val root = FrameLayout(this).apply {
             addView(column, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            addView(buildPttFab())
+            // No floating Talk/PTT overlay (Sammy, v53 revert): Talk is via home/Explore/Talk screen only.
             // Incoming preset / emergency banner: visible on every tab,
             // including Live ride, tap to dismiss.
             val banner = TextView(this@MainActivity).apply {
@@ -526,115 +530,10 @@ class MainActivity : Activity() {
     }
 
 
-    /**
-     * Floating PTT on every tab (especially Live ride): hold to talk, quick tap
-     * for preset short messages, long-press + drag to place it anywhere
-     * (position/size persisted). Works when Talk/Group is joined; otherwise
-     * opens Talk to join first.
-     */
-    private fun buildPttFab(): TextView {
-        val sizeDp = TTStore.getInt(this, "ptt_fab_size", 76)
-        val fab = TextView(this).apply {
-            text = "🎙\nPTT"
-            gravity = Gravity.CENTER
-            textSize = 15f
-            setTextColor(android.graphics.Color.WHITE)
-            typeface = Typeface.DEFAULT_BOLD
-            background = ui.rounded(android.graphics.Color.rgb(22, 163, 74), 99)
-            elevation = ui.dp(10).toFloat()
-            contentDescription = "Push to talk. Hold to talk, tap for short messages, long press and drag to move."
-            visibility = if (TTStore.getInt(this@MainActivity, "ptt_fab_on", 1) == 1) View.VISIBLE else View.GONE
-        }
-        pttFab = fab
-        fab.layoutParams = FrameLayout.LayoutParams(ui.dp(sizeDp), ui.dp(sizeDp)).apply {
-            gravity = Gravity.BOTTOM or Gravity.END
-            rightMargin = ui.dp(16); bottomMargin = ui.dp(110)
-        }
-        fab.post {
-            val parent = fab.parent as? View ?: return@post
-            val fx = TTStore.getFloat(this, "ptt_fab_x", -1f)
-            val fy = TTStore.getFloat(this, "ptt_fab_y", -1f)
-            if (fx >= 0f && fy >= 0f) {
-                fab.x = fx * (parent.width - fab.width).coerceAtLeast(1)
-                fab.y = fy * (parent.height - fab.height).coerceAtLeast(1)
-            }
-        }
-        var downAt = 0L; var downX = 0f; var downY = 0f
-        var startX = 0f; var startY = 0f; var dragging = false; var talking = false
-        fab.setOnTouchListener { v, e ->
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downAt = e.eventTime; downX = e.rawX; downY = e.rawY
-                    startX = v.x; startY = v.y; dragging = false
-                    val engine = LiveEngine.active
-                    if (engine != null && engine.joinedCode.isNotBlank()) {
-                        talking = true; engine.externalPtt(true)
-                        v.background = ui.rounded(android.graphics.Color.rgb(245, 158, 11), 99)
-                    }
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = e.rawX - downX; val dy = e.rawY - downY
-                    if (!dragging && e.eventTime - downAt > 550 &&
-                        kotlin.math.hypot(dx, dy) > ui.dp(12)) {
-                        dragging = true
-                        if (talking) { LiveEngine.active?.externalPtt(false); talking = false }
-                        v.background = ui.rounded(android.graphics.Color.rgb(37, 99, 235), 99)
-                        toast("Drag PTT anywhere, release to save")
-                    }
-                    if (dragging) {
-                        val parent = v.parent as View
-                        v.x = (startX + dx).coerceIn(0f, (parent.width - v.width).toFloat().coerceAtLeast(0f))
-                        v.y = (startY + dy).coerceIn(0f, (parent.height - v.height).toFloat().coerceAtLeast(0f))
-                    }
-                    true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    val wasTalking = talking; talking = false
-                    v.background = ui.rounded(android.graphics.Color.rgb(22, 163, 74), 99)
-                    when {
-                        dragging -> {
-                            val parent = v.parent as View
-                            TTStore.putFloat(this, "ptt_fab_x",
-                                v.x / (parent.width - v.width).coerceAtLeast(1))
-                            TTStore.putFloat(this, "ptt_fab_y",
-                                v.y / (parent.height - v.height).coerceAtLeast(1))
-                            toast("PTT button placed here")
-                        }
-                        e.eventTime - downAt < 280 -> {
-                            if (wasTalking) LiveEngine.active?.externalPtt(false)
-                            showPresetMessages()
-                        }
-                        wasTalking -> LiveEngine.active?.externalPtt(false)
-                        else -> { toast("Join Talk first, then hold PTT anywhere"); showTalk() }
-                    }
-                    true
-                }
-                else -> false
-            }
-        }
-        return fab
-    }
-
-    /**
-     * Visible PTT states on the floating button (every tab incl. Live):
-     * idle green PTT, talking amber TALKING, queued grey QUEUED,
-     * busy dark BUSY (another rider holds floor), muted red MUTED.
-     * Driven by Talk floor state + hardware/floating key-down directly.
-     */
-    fun onPttState(state: String) {
-        val fab = pttFab ?: return
-        val (label, rgb) = when (state) {
-            "talking" -> "🎙\nTALKING" to android.graphics.Color.rgb(245, 158, 11)
-            "queued" -> "🎙\nQUEUED" to android.graphics.Color.rgb(71, 85, 105)
-            "busy" -> "🎙\nBUSY" to android.graphics.Color.rgb(30, 41, 59)
-            "muted" -> "🎙\nMUTED" to android.graphics.Color.rgb(185, 28, 28)
-            else -> "🎙\nPTT" to android.graphics.Color.rgb(22, 163, 74)
-        }
-        fab.text = label
-        fab.background = ui.rounded(rgb, 99)
-        fab.contentDescription = "Push to talk, state $state. Hold to talk, tap for short messages."
-    }
+    /** PTT state from Talk engine; no floating overlay, state shows on Talk screen. */
+    fun onPttState(state: String) { lastPttState = state }
+    var lastPttState: String = "idle"
+        private set
 
     /**
      * Incoming preset/emergency from the Talk engine: banner on any tab
@@ -748,53 +647,12 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
         ).apply { topMargin = ui.dp(10) })
-        column.addView(ui.button("⚙ PTT button: size / place / hide", Ui.Btn.SECONDARY, 60) {
-            dialog.dismiss(); showPttSettings()
-        }.apply { textSize = 16f }, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-        ).apply { topMargin = ui.dp(10) })
         dialog = AlertDialog.Builder(this, dialogTheme)
             .setTitle("Short message to group")
             .setView(ScrollView(this).apply { addView(column) })
             .setNegativeButton("Close", null)
             .create()
         dialog.show()
-    }
-
-    private fun showPttSettings() {
-        val options = arrayOf(
-            "Small button", "Medium button", "Large button",
-            "Place: bottom right", "Place: bottom left", "Place: top right", "Place: top left",
-            if (pttFab?.visibility == View.VISIBLE) "Hide PTT button" else "Show PTT button",
-        )
-        AlertDialog.Builder(this, dialogTheme).setTitle("PTT button")
-            .setItems(options) { _, i ->
-                val fab = pttFab ?: return@setItems
-                val parent = fab.parent as? View
-                when (i) {
-                    0, 1, 2 -> {
-                        val dp = listOf(60, 76, 96)[i]
-                        TTStore.putInt(this, "ptt_fab_size", dp)
-                        fab.layoutParams = FrameLayout.LayoutParams(ui.dp(dp), ui.dp(dp))
-                        fab.requestLayout()
-                    }
-                    3, 4, 5, 6 -> if (parent != null) {
-                        val fx = if (i == 4 || i == 6) 0.03f else 0.97f
-                        val fy = if (i >= 5) 0.05f else 0.82f
-                        TTStore.putFloat(this, "ptt_fab_x", fx)
-                        TTStore.putFloat(this, "ptt_fab_y", fy)
-                        fab.x = fx * (parent.width - fab.width).coerceAtLeast(1)
-                        fab.y = fy * (parent.height - fab.height).coerceAtLeast(1)
-                    }
-                    else -> {
-                        val show = fab.visibility != View.VISIBLE
-                        fab.visibility = if (show) View.VISIBLE else View.GONE
-                        TTStore.putInt(this, "ptt_fab_on", if (show) 1 else 0)
-                        if (!show) toast("PTT hidden — reopen from Talk screen presets")
-                    }
-                }
-            }.show()
     }
 
     /** Wraps a screen's content in a padded, scrolling page. */
@@ -860,6 +718,16 @@ class MainActivity : Activity() {
     fun showTalk() = swapTo(screen("talk") { TalkScreen(this) })
     /** StormTrail Talk: Voice/Video/Data groups, directory sync, hardware PTT. */
     fun showTrailTalk() = swapTo(screen("trailtalk") { TrailTalkScreen(this) })
+    fun showSpaceHub() = swapTo(SpaceHubScreen(this))
+    fun showSpaceList(title: String, key: String, h1: String, h2: String, note: String = "") =
+        swapTo(SpaceListScreen(this, title, key, h1, h2, note))
+    fun showProfile() = swapTo(ProfileScreen(this))
+    fun showDocuments() = swapTo(DocumentsScreen(this))
+    fun showLayout() = swapTo(LayoutScreen(this))
+    fun showParking() = swapTo(ParkingScreen(this))
+    fun showWeatherPetrol() = swapTo(WeatherPetrolScreen(this))
+    fun showLiveGps() = swapTo(LiveGpsScreen(this))
+    fun showImportMerge() = swapTo(ImportMergeScreen(this))
     fun showSpeedo() = swapTo(screen("speedo") { SpeedoScreen(this) })
     fun showSettingsTab() = swapTo(screen("settings") { SettingsScreen(this) })
     fun showAi() = swapTo(AiScreen(this))

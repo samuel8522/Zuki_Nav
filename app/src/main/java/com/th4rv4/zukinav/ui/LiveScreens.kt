@@ -235,7 +235,7 @@ class LiveWeb(
         @JavascriptInterface fun lanSend(topicHash: String, payload: String): Boolean =
             lanTransport.send(topicHash, payload)
         @JavascriptInterface fun lanStop() = lanTransport.stop()
-        /** PTT state -> floating button text/colour on every tab. */
+        /** PTT state for Talk screen. */
         @JavascriptInterface fun onPttState(state: String) =
             host.runOnUiThread { pttState = state; host.onPttState(state) }
     }
@@ -341,7 +341,7 @@ class TalkScreen(host: MainActivity) : Screen(host) {
     // Talk page shows the live KPI + negotiated codec lines.
     private val codecText = host.ui.text(
         CodecConfig.summaryLine("online") +
-            " · KPI setup/floor in Talk below · floating PTT on every tab",
+            " · KPI setup/floor in Talk below · Talk via home/Explore (no floating button)",
         13f, Palette.MUTED,
     )
     private val codeText = host.ui.text("", 15f, Palette.TEXT, Ui.Weight.BOLD)
