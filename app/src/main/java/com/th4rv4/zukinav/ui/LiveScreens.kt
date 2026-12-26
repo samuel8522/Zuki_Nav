@@ -178,6 +178,9 @@ class LiveWeb(
             host.runOnUiThread { joinedCode = ""; LiveEngine.release(this@LiveWeb); AudioRoute.stop(host, mode) }
         @JavascriptInterface fun onGroup(kind: String, text: String, name: String) =
             host.runOnUiThread { this@LiveWeb.onGroup(kind, text, name) }
+        /** Incoming preset/emergency: native banner on any tab + TTS. */
+        @JavascriptInterface fun onPreset(sender: String, text: String, emergency: Boolean) =
+            host.runOnUiThread { host.onIncomingPreset(sender, text, emergency) }
     }
 
     fun loadIfReady() {

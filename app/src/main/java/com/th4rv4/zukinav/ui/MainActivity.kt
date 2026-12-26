@@ -10,6 +10,7 @@ import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.speech.tts.TextToSpeech
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -25,10 +26,12 @@ import com.th4rv4.zukinav.nav.MapsIconTemplates
 import com.th4rv4.zukinav.nav.MapsNavListener
 import com.th4rv4.zukinav.service.DashService
 import com.th4rv4.zukinav.service.Wake
+import com.th4rv4.zukinav.talk.PresetMessages
 import com.th4rv4.zukinav.update.Updater
 import com.th4rv4.zukinav.util.AppLog
 import com.th4rv4.zukinav.util.Places
 import com.th4rv4.zukinav.util.Prefs
+import java.util.Locale
 
 /**
  * Hosts the five tabs (Ride, Trips, Fuel, Test, Settings) and the first-run Setup
@@ -46,6 +49,8 @@ class MainActivity : Activity() {
     private lateinit var tabBar: LinearLayout
     private lateinit var tabDock: FrameLayout
     private var pttFab: TextView? = null
+    private var presetBanner: TextView? = null
+    private var presetTts: TextToSpeech? = null
     private var navInset = 0
 
     /** Without the tab bar (Setup), the page itself keeps clear of the gesture bar. */
@@ -448,6 +453,26 @@ class MainActivity : Activity() {
             addView(column, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(buildPttFab())
+            // Incoming preset / emergency banner: visible on every tab,
+            // including Live ride, tap to dismiss.
+            val banner = TextView(this@MainActivity).apply {
+                gravity = Gravity.CENTER
+                textSize = 18f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(android.graphics.Color.WHITE)
+                setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
+                elevation = ui.dp(12).toFloat()
+                visibility = View.GONE
+                setOnClickListener { visibility = View.GONE }
+            }
+            presetBanner = banner
+            addView(banner, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP,
+            ).apply {
+                leftMargin = ui.dp(12); rightMargin = ui.dp(12); topMargin = ui.dp(12)
+            })
         }
         // Android 15 draws apps edge to edge: keep content clear of the system bars.
         if (Build.VERSION.SDK_INT >= 30) {
@@ -554,54 +579,130 @@ class MainActivity : Activity() {
         return fab
     }
 
-    /** One-tap short messages (original list; custom ones saved on phone). */
+    /**
+     * Incoming preset/emergency from the Talk engine: banner on any tab
+     * (emergency red, longer) + spoken aloud with the sender's name.
+     * TTS follows the existing helmet-Bluetooth communication route.
+     */
+    fun onIncomingPreset(sender: String, text: String, emergency: Boolean) {
+        val who = sender.ifBlank { "Rider" }
+        val banner = presetBanner
+        if (banner != null) {
+            banner.text = if (emergency) "🚨 $who: $text" else "$who: $text"
+            banner.background = ui.rounded(
+                if (emergency) android.graphics.Color.rgb(185, 28, 28)
+                else android.graphics.Color.rgb(30, 58, 95), 16)
+            banner.visibility = View.VISIBLE
+            val token = System.nanoTime()
+            banner.tag = token
+            banner.postDelayed(
+                { if (banner.tag == token) banner.visibility = View.GONE },
+                if (emergency) 15_000L else 7_000L,
+            )
+        }
+        val spoken = if (emergency) "Emergency. $who. $text" else "$who. $text"
+        val queue = if (emergency) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+        val tts = presetTts
+        if (tts == null) {
+            presetTts = TextToSpeech(this) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    presetTts?.language = Locale.US
+                    presetTts?.speak(spoken, queue, null, "preset")
+                }
+            }
+        } else {
+            tts.speak(spoken, queue, null, "preset")
+        }
+    }
+
+    /**
+     * One-tap short messages: top 12 big glove-friendly buttons first, the
+     * rest under "More messages" grouped Emergency/Hazard/Ride control/
+     * Status, then Sammy's own saved messages. Sends straight from Live
+     * ride (or any tab) when Talk/Group is joined; otherwise opens Talk
+     * to join first.
+     */
     fun showPresetMessages() {
         val engine = LiveEngine.active
         if (engine == null || engine.joinedCode.isBlank()) {
             toast("Join Talk/Group first"); showTalk(); return
         }
-        val presets = mutableListOf(
-            "🚨 Fell down — need help" to true,
-            "🚨 Emergency — stop safely" to true,
-            "⛽ Stop for fuel" to false,
-            "🛑 Pit stop" to false,
-            "⚠ Hazard ahead" to false,
-            "✋ Stopping" to false,
-            "☕ Need a break" to false,
-            "⏳ Wait for me" to false,
-            "🔧 Mechanical issue" to false,
-            "🛞 Flat tyre" to false,
-            "🧭 Lost / wrong turn" to false,
-            "👍 OK, all good" to false,
-        )
-        TTStore.list(this, "ptt_presets").forEach { presets += it to false }
-        val labels = (presets.map { it.first } + listOf(
-            "＋ Add my message…", "⚙ PTT button: size / place / hide")).toTypedArray()
-        AlertDialog.Builder(this, dialogTheme)
+        lateinit var dialog: AlertDialog
+        fun send(text: String) {
+            engine.preset(text, PresetMessages.isEmergency(text))
+            toast("Sent: $text")
+            dialog.dismiss()
+        }
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(16))
+        }
+        fun addButtons(items: List<String>) {
+            items.chunked(2).forEach { pair ->
+                val row = ui.hstack(10, *pair.map { label ->
+                    ui.button(
+                        label,
+                        if (PresetMessages.isEmergency(label)) Ui.Btn.DANGER
+                        else Ui.Btn.SECONDARY,
+                        68,
+                    ) { send(label) }.apply { textSize = 16f }
+                }.toTypedArray(), weighted = true)
+                column.addView(row, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = ui.dp(10) })
+            }
+        }
+        fun addSection(title: String) {
+            column.addView(ui.sectionLabel(title), LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = ui.dp(14) })
+        }
+        addSection("QUICK — TAP TO SEND")
+        addButtons(PresetMessages.top)
+        addSection("MORE MESSAGES")
+        PresetMessages.moreGroups.forEach { (group, items) ->
+            addSection(group.uppercase())
+            addButtons(items)
+        }
+        val custom = TTStore.list(this, "ptt_presets")
+        if (custom.isNotEmpty()) {
+            addSection("MY MESSAGES")
+            addButtons(custom)
+        }
+        addSection("OPTIONS")
+        column.addView(ui.button("＋ Add my message…", Ui.Btn.SECONDARY, 60) {
+            dialog.dismiss()
+            var text = ""
+            val input = ui.input("", "Your short message") { text = it }
+                .apply { setPadding(ui.dp(20), ui.dp(8), ui.dp(20), 0) }
+            AlertDialog.Builder(this, dialogTheme).setTitle("Add message")
+                .setView(input)
+                .setPositiveButton("Save") { _, _ ->
+                    if (text.isNotBlank()) {
+                        val list = TTStore.list(this, "ptt_presets")
+                        list += text.trim(); TTStore.putList(this, "ptt_presets", list)
+                        toast("Saved")
+                        showPresetMessages()
+                    }
+                }.setNegativeButton("Cancel", null).show()
+        }.apply { textSize = 16f }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = ui.dp(10) })
+        column.addView(ui.button("⚙ PTT button: size / place / hide", Ui.Btn.SECONDARY, 60) {
+            dialog.dismiss(); showPttSettings()
+        }.apply { textSize = 16f }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = ui.dp(10) })
+        dialog = AlertDialog.Builder(this, dialogTheme)
             .setTitle("Short message to group")
-            .setItems(labels) { _, i ->
-                when {
-                    i < presets.size -> {
-                        engine.preset(presets[i].first, presets[i].second)
-                        toast("Sent: " + presets[i].first)
-                    }
-                    i == presets.size -> {
-                        var text = ""
-                        val input = ui.input("", "Your short message") { text = it }
-                            .apply { setPadding(ui.dp(20), ui.dp(8), ui.dp(20), 0) }
-                        AlertDialog.Builder(this, dialogTheme).setTitle("Add message")
-                            .setView(input)
-                            .setPositiveButton("Save") { _, _ ->
-                                if (text.isNotBlank()) {
-                                    val list = TTStore.list(this, "ptt_presets")
-                                    list += text.trim(); TTStore.putList(this, "ptt_presets", list)
-                                    toast("Saved")
-                                }
-                            }.setNegativeButton("Cancel", null).show()
-                    }
-                    else -> showPttSettings()
-                }
-            }.show()
+            .setView(ScrollView(this).apply { addView(column) })
+            .setNegativeButton("Close", null)
+            .create()
+        dialog.show()
     }
 
     private fun showPttSettings() {

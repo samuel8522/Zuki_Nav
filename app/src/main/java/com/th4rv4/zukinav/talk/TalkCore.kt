@@ -56,6 +56,51 @@ object TalkCodes {
     }
 }
 
+/**
+ * Sammy's approved preset short messages (26), shared by the floating-PTT
+ * dialog and Talk. Top 12 are big glove-friendly buttons; the rest sit under
+ * "More messages", grouped. Emergency presets broadcast at emergency
+ * priority. Pure logic, unit-tested. Keep in sync with assets/talk.html.
+ */
+object PresetMessages {
+    val groups: List<Pair<String, List<String>>> = listOf(
+        "Emergency" to listOf(
+            "SOS – I fell", "Crash", "Breakdown", "Need help", "I'm OK",
+        ),
+        "Hazard" to listOf(
+            "Hazard ahead", "Bad road / pothole", "Animal on road",
+            "Gravel / diesel", "Accident ahead", "Slow down",
+        ),
+        "Ride control" to listOf(
+            "Pit stop", "Need fuel", "Need food / coffee", "Need a break",
+            "Wait for me", "Regroup here", "Follow me",
+            "Wrong route / U-turn", "Single file",
+        ),
+        "Status" to listOf(
+            "I'm behind", "Stopped", "Rolling again", "Reached",
+            "Low battery", "No network",
+        ),
+    )
+
+    val all: List<String> = groups.flatMap { it.second }
+
+    /** First screen: big buttons, in this order. */
+    val top: List<String> = listOf(
+        "SOS – I fell", "Need help", "Breakdown", "Hazard ahead",
+        "Slow down", "Pit stop", "Need fuel", "Need a break",
+        "Wait for me", "Regroup here", "I'm OK", "Stopped",
+    )
+
+    /** "More messages": the remaining presets, still grouped. */
+    val moreGroups: List<Pair<String, List<String>>> =
+        groups.map { (name, items) -> name to items.filter { it !in top } }
+            .filter { it.second.isNotEmpty() }
+
+    private val emergency = setOf("SOS – I fell", "Crash", "Need help")
+
+    fun isEmergency(text: String): Boolean = text in emergency
+}
+
 /** What the helmet-voice parser understood. */
 sealed class VoiceCommand {
     object StartRide : VoiceCommand()

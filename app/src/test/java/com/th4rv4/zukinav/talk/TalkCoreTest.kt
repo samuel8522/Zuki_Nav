@@ -48,6 +48,39 @@ class TalkCoreTest {
         assertFalse(TalkCodes.topicSeed("ABC123") == TalkCodes.keySeed("ABC123"))
     }
 
+    @Test fun presetMessagesFullList() {
+        assertEquals(26, PresetMessages.all.size)
+        assertEquals(26, PresetMessages.all.toSet().size)
+        assertEquals(
+            listOf("Emergency", "Hazard", "Ride control", "Status"),
+            PresetMessages.groups.map { it.first },
+        )
+        assertEquals(listOf(5, 6, 9, 6), PresetMessages.groups.map { it.second.size })
+        assertEquals(
+            listOf(
+                "SOS – I fell", "Need help", "Breakdown", "Hazard ahead",
+                "Slow down", "Pit stop", "Need fuel", "Need a break",
+                "Wait for me", "Regroup here", "I'm OK", "Stopped",
+            ),
+            PresetMessages.top,
+        )
+        // Top 12 + grouped rest = the full list, nothing lost or duplicated.
+        val more = PresetMessages.moreGroups.flatMap { it.second }
+        assertEquals(14, more.size)
+        assertEquals(PresetMessages.all.toSet(), (PresetMessages.top + more).toSet())
+        assertTrue(PresetMessages.top.none { it in more })
+    }
+
+    @Test fun presetEmergencyPriority() {
+        assertTrue(PresetMessages.isEmergency("SOS – I fell"))
+        assertTrue(PresetMessages.isEmergency("Crash"))
+        assertTrue(PresetMessages.isEmergency("Need help"))
+        assertFalse(PresetMessages.isEmergency("Breakdown"))
+        assertFalse(PresetMessages.isEmergency("I'm OK"))
+        assertFalse(PresetMessages.isEmergency("Hazard ahead"))
+        assertFalse(PresetMessages.isEmergency("Pit stop"))
+    }
+
     @Test fun voiceParserCommands() {
         assertEquals(VoiceCommand.StartRide, VoiceParser.parse("Start ride"))
         assertEquals(VoiceCommand.StopRide, VoiceParser.parse("stop the ride"))
