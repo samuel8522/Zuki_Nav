@@ -57,6 +57,7 @@ details{margin-top:12px}summary{cursor:pointer;font-weight:700;padding:12px 4px;
   <div class="row"><button id="shareBtn">Invite / share</button><button id="copyBtn">Copy code</button><button id="leaveBtn" class="danger">Leave</button></div>
   <div id="floor">Floor free</div>
   <div id="kpi" class="small">KPI setup — · floor — (targets 1000ms / 150ms)</div>
+  <div id="codec" class="small">Codec Opus mono 32kbps DTX/FEC ptime 20ms · jitter 20-60ms · AMR-WB/EVS IMS only (disabled) · net online</div>
   <h2>Riders (<span id="count">1</span>/12) <span class="badge">tap rider = private call</span></h2><div id="roster"></div>
   <button id="ptt">HOLD TO TALK</button>
   <div class="row" style="margin-top:10px">
@@ -111,7 +112,35 @@ let floorRetryTimer=null,floorRetryAttempt=0,lastFloorSend=null;
 function renderKpi(){const el=$("kpi");if(!el)return;
   el.textContent="KPI setup "+(kpi.liveMs==null?"—":kpi.liveMs+"ms")+"/1000ms · floor "+
     (kpi.floorMs==null?"—":kpi.floorMs+"ms")+"/150ms · retries "+kpi.retries+" · "+kpi.mode;
-  if(window.AndroidTalk&&AndroidTalk.onKpi)try{AndroidTalk.onKpi(el.textContent);}catch(e){}}
+  renderCodec();
+  if(window.AndroidTalk&&AndroidTalk.onKpi)try{AndroidTalk.onKpi(el.textContent+" · "+codecLine());}catch(e){}}
+/* Codec config (mirrors talk/CodecConfig.kt): active WebRTC Opus mono
+   32kbps DTX/FEC ptime 20ms, jitter target 20-60ms. AMR-WB 16kHz
+   octet-aligned mode-set 0-8 / EVS are IMS/PJSIP-only, disabled here —
+   never offered on WebRTC, no fake native codec. */
+const CODEC={mime:"audio/opus",clock:48000,channels:1,maxBitrate:32000,ptime:20,
+  jitterMinMs:20,jitterMaxMs:60,negotiated:null};
+function codecLine(){return "Codec "+(CODEC.negotiated||"Opus")+" mono 32kbps DTX/FEC ptime 20ms"+
+  " · jitter 20-60ms · AMR-WB/EVS IMS only (disabled) · net "+kpi.mode;}
+function renderCodec(){const el=$("codec");if(el)el.textContent=codecLine();}
+function mungeOpusSdp(sdp){try{
+  const m=sdp.match(/a=rtpmap:(\d+) opus\/48000/);if(!m)return sdp;
+  const pt=m[1],fmtp="a=fmtp:"+pt+" minptime=10;useinbandfec=1;usedtx=1;stereo=0;sprop-stereo=0;maxaveragebitrate=32000";
+  let out=sdp.replace(new RegExp("a=fmtp:"+pt+"[^\r\n]*"),fmtp);
+  if(out===sdp)out=sdp.replace(new RegExp("(a=rtpmap:"+pt+"[^\r\n]*\r\n)"),"$1"+fmtp+"\r\n");
+  out=out.replace(/a=ptime:\d+/,"a=ptime:20").replace(/a=maxptime:\d+/,"a=maxptime:20");
+  if(!/a=ptime:/.test(out))out=out.replace(/(m=audio[^\r\n]*\r\n)/,"$1a=ptime:20\r\na=maxptime:20\r\n");
+  return out;}catch(e){return sdp;}}
+function preferOpus(pc){try{
+  const caps=RTCRtpSender.getCapabilities&&RTCRtpSender.getCapabilities("audio");
+  if(!caps||!caps.codecs)return;
+  const opus=caps.codecs.filter(c=>/opus/i.test(c.mimeType));
+  const rest=caps.codecs.filter(c=>!/opus/i.test(c.mimeType));
+  if(!opus.length)return;
+  pc.getTransceivers().forEach(tr=>{
+    if(tr.receiver&&tr.receiver.track&&tr.receiver.track.kind==="audio"&&tr.setCodecPreferences)
+      try{tr.setCodecPreferences(opus.concat(rest));}catch(e){}});
+}catch(e){}}
 const peers=new Map(),groupItems=[],dataItems=[],seenMids=new Set();
 function normalizeCode(s){return String(s||"").toUpperCase().replace(/[^A-Z0-9]/g,"").slice(0,8);}
 function validCode(s){return /^[A-Z0-9]{4,8}$/.test(s);}
@@ -301,8 +330,9 @@ async function handleMsg(m){if(!m||m.from===myId)return;
     try{
       if(p.pc.signalingState!=="stable"){try{await p.pc.setLocalDescription({type:"rollback"});}catch(e){}}
       await p.pc.setRemoteDescription({type:"offer",sdp:m.sdp});await flushIce(p);
-      const ans=await p.pc.createAnswer();await p.pc.setLocalDescription(ans);
-      send({t:"answer",to:m.from,privateTo:m.from,sdp:ans.sdp});
+      const ans=await p.pc.createAnswer();const asdp=mungeOpusSdp(ans.sdp);
+      await p.pc.setLocalDescription({type:ans.type,sdp:asdp});
+      send({t:"answer",to:m.from,privateTo:m.from,sdp:asdp});
     }catch(e){console.warn("offer",e);}
   }else if(m.t==="answer"&&m.sdp){
     const p=peers.get(m.from);if(p&&p.pc&&p.pc.signalingState==="have-local-offer"){
@@ -327,8 +357,15 @@ function ensurePc(id){const p=peers.get(id)||upsertPeer({from:id},Date.now());
   const pc=new RTCPeerConnection({iceServers:ICE,iceCandidatePoolSize:8,
     bundlePolicy:"max-bundle",rtcpMuxPolicy:"require"});p.pc=pc;
   if(localStream)localStream.getAudioTracks().forEach(t=>{const s=pc.addTrack(t,localStream);s._audio=true;
-    try{const pr=s.getParameters();pr.encodings=[{maxBitrate:32000}];s.setParameters(pr);}catch(e){}});
+    try{const pr=s.getParameters();
+      pr.encodings=[{maxBitrate:CODEC.maxBitrate,priority:"high",networkPriority:"high"}];
+      s.setParameters(pr);}catch(e){}});
   else{const tr=pc.addTransceiver("audio",{direction:"recvonly"});tr.sender._audio=true;}
+  preferOpus(pc);
+  /* Low-latency jitter target 20-60ms where the browser supports it. */
+  pc.getReceivers().forEach(r=>{try{
+    if("jitterBufferTarget" in r)r.jitterBufferTarget=40;
+    if("playoutDelayHint" in r)r.playoutDelayHint=0.04;}catch(e){}});
   if(videoStream)videoStream.getVideoTracks().forEach(t=>pc.addTrack(t,videoStream));
   pc.onnegotiationneeded=async()=>{if(myId<id&&joined)await offerTo(id,false);};
   pc.onicecandidate=e=>{if(e.candidate)send({t:"ice",to:id,privateTo:id,cand:e.candidate.toJSON?e.candidate.toJSON():e.candidate});};
@@ -350,7 +387,8 @@ async function flushIce(p){const q=p.iceQueue.splice(0);
 async function offerTo(id,restart){const p=ensurePc(id);
   if(p.pc.signalingState!=="stable"&&!restart)return;
   try{const offer=await p.pc.createOffer(restart?{iceRestart:true}:{offerToReceiveAudio:true,offerToReceiveVideo:true});
-    await p.pc.setLocalDescription(offer);send({t:"offer",to:id,privateTo:id,sdp:offer.sdp});}catch(e){console.warn("offerTo",e);}}
+    const sdp=mungeOpusSdp(offer.sdp);
+    await p.pc.setLocalDescription({type:offer.type,sdp});send({t:"offer",to:id,privateTo:id,sdp});}catch(e){console.warn("offerTo",e);}}
 function restartAllIce(){for(const id of peers.keys())if(myId<id)offerTo(id,true);}
 function removePeer(id){const p=peers.get(id);if(!p)return;
   try{if(p.pc)p.pc.close();}catch(e){}
@@ -360,7 +398,8 @@ function removePeer(id){const p=peers.get(id);if(!p)return;
 async function pollQos(){for(const p of peers.values()){if(!p.pc)continue;
   try{const stats=await p.pc.getStats();let rtt=null,loss=null;
     stats.forEach(r=>{if(r.type==="candidate-pair"&&r.state==="succeeded"&&r.currentRoundTripTime!=null)rtt=r.currentRoundTripTime;
-      if(r.type==="inbound-rtp"&&r.kind==="audio"&&r.packetsReceived>0)loss=r.packetsLost/(r.packetsReceived+r.packetsLost);});
+      if(r.type==="inbound-rtp"&&r.kind==="audio"&&r.packetsReceived>0)loss=r.packetsLost/(r.packetsReceived+r.packetsLost);
+      if(r.type==="codec"&&/opus/i.test(r.mimeType||"")&&CODEC.negotiated!=="Opus"){CODEC.negotiated="Opus";renderCodec();}});
     p.qos=rtt==null?"":(rtt<0.15&&(!loss||loss<0.02)?"QoS good":rtt<0.4?"QoS ok":"QoS poor");
   }catch(e){}}
   renderRoster();}
@@ -396,7 +435,7 @@ async function prewarmStandby(){if(standbyReady)return;
     if(C&&!chime.ctx)chime.ctx=new C();}catch(e){}
   if(await acquireMic())standbyReady=true;}
 async function acquireMic(){if(localStream)return true;
-  try{localStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
+  try{localStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:{ideal:1},sampleRate:{ideal:48000}},video:false});
     localStream.getAudioTracks().forEach(t=>t.enabled=false);return true;}
   catch(e){setStatus("Mic not allowed — you can listen, but not talk. Allow microphone and rejoin.");return false;}}
 async function join(c){c=normalizeCode(c);
@@ -559,5 +598,6 @@ window.TTTalk={join,leave,normalizeCode,genCode,myId:()=>myId,code:()=>code,vers
     else setStatus("Network "+esc(mode)+" — LAN peer-to-peer + decentralized floor; presets still send when a path exists.");
     return true;},
   kpi:()=>Object.assign({},kpi),
+  codec:()=>Object.assign({},CODEC),
   joined:()=>joined};
 </script></body></html>

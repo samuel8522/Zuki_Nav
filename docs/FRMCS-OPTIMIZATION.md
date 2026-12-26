@@ -92,6 +92,32 @@ JNI layer mirrors this as `SipEngine.nativeSendFloorRequest()` invoked
 directly on the listener thread with `preOpenOboeStandby()` holding the
 Oboe stream open.
 
+## 5. Codec configuration (AMR-WB / EVS / Opus)
+- Active on consumer internet (WebRTC): **Opus mono voice profile** —
+  48 kHz, 1 channel, 32 kbps cap (sender `maxBitrate` + SDP
+  `maxaveragebitrate=32000`), DTX on (`usedtx=1`), in-band FEC on
+  (`useinbandfec=1`), stereo off, `ptime/maxptime 20 ms`. Opus is put
+  first via `setCodecPreferences`; offer/answer SDP fmtp is munged to
+  exactly this profile (`CodecConfig.applyOpusSdp`, mirrored in
+  talk.html). Mic capture requests mono/48 kHz.
+- Jitter: 20-60 ms low-latency window — receiver
+  `jitterBufferTarget=40` / `playoutDelayHint=0.04` where the browser
+  supports them; WebRTC's internal jitter buffer cannot be hard-set.
+- **AMR-WB / EVS (employee spec, exact)**: AMR-WB 16 kHz,
+  `octet-align=1`, `mode-set=0,1,2,3,4,5,6,7,8`, `ptime 20 ms`; EVS
+  16 kHz `br=5.9-24.4;bw=nb-swb;evs-mode-switch=0`, `ptime 20 ms`.
+  Declared in `CodecConfig.imsCodecPreferences` as **disabled**
+  PJSIP/IMS preferences (priority 0) with full SDP lines and PJSIP
+  jitter fields (`jb_init/jb_min_pre=20`, `jb_max_pre/jb_max=60` ms).
+  They are never offered on WebRTC: no IMS core/registrar, no native
+  AMR-WB/EVS codec bundled (EVS is licensed; PJSIP has no in-tree EVS).
+- UI: Talk shows KPI line (setup/floor vs 1000/150 ms, retries, net
+  mode) plus codec line (negotiated codec from getStats, profile,
+  jitter window, AMR-WB/EVS disabled note, net mode); native Talk card
+  repeats codec state. Floating PTT stays on every tab; hardware
+  headset-hook / PTT key (229) now drives the same direct floor path
+  while joined.
+
 ## Verification
 KPI line in Talk shows measured setup/floor times on the phone — that
 is the proof, not this document. Two-phone same-code test still decides

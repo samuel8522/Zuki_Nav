@@ -26,6 +26,7 @@ import android.webkit.WebView
 import android.widget.LinearLayout
 import com.th4rv4.zukinav.R
 import com.th4rv4.zukinav.service.DashService
+import com.th4rv4.zukinav.talk.CodecConfig
 import com.th4rv4.zukinav.talk.FrmcsNetworkMonitor
 import com.th4rv4.zukinav.talk.PttDirectPath
 import com.th4rv4.zukinav.talk.RideAssistant
@@ -294,6 +295,13 @@ private fun webLayout(host: MainActivity, web: LiveWeb, heightDp: Int): LinearLa
 /** LIVE Talk: WebRTC mesh voice, MQTT signaling, same code as ThrottleTrail Space. */
 class TalkScreen(host: MainActivity) : Screen(host) {
     private val routeText = host.ui.text("Audio route: —", 13f, Palette.MUTED)
+    // Codec/KPI/network state also native-visible above the WebView;
+    // Talk page shows the live KPI + negotiated codec lines.
+    private val codecText = host.ui.text(
+        CodecConfig.summaryLine("online") +
+            " · KPI setup/floor in Talk below · floating PTT on every tab",
+        13f, Palette.MUTED,
+    )
     private val codeText = host.ui.text("", 15f, Palette.TEXT, Ui.Weight.BOLD)
     private val web = LiveWeb(
         host, mode = "talk",
@@ -318,7 +326,7 @@ class TalkScreen(host: MainActivity) : Screen(host) {
                 13f, Palette.MUTED,
             ),
             host.ui.card(
-                codeText, routeText,
+                codeText, routeText, codecText,
                 host.ui.input(name, "Your name") { name = it; TTStore.put(host, "rider_name", it) },
                 host.ui.hstack(10,
                     host.ui.button("New channel", Ui.Btn.PRIMARY, 50) {

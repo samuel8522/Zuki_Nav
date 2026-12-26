@@ -105,4 +105,48 @@ class FrmcsOptimizationTest {
         assertTrue(cfg.contains("#define PJSIP_DONT_SWITCH_TO_TCP 1"))
         assertTrue(cfg.contains("OBOE"))
     }
+
+    @Test fun codecOpusProfileActive() {
+        assertEquals("audio/opus", CodecConfig.OpusProfile.MIME)
+        assertEquals(48000, CodecConfig.OpusProfile.CLOCK_RATE)
+        assertEquals(1, CodecConfig.OpusProfile.CHANNELS)
+        assertEquals(32000, CodecConfig.OpusProfile.MAX_BITRATE_BPS)
+        assertTrue(CodecConfig.OpusProfile.USE_DTX)
+        assertTrue(CodecConfig.OpusProfile.USE_INBAND_FEC)
+        assertEquals(20, CodecConfig.PTIME_MS)
+        assertEquals(20, CodecConfig.JITTER_MIN_MS)
+        assertEquals(60, CodecConfig.JITTER_MAX_MS)
+        assertTrue(CodecConfig.summaryLine("online").contains("AMR-WB/EVS IMS only (disabled)"))
+    }
+
+    @Test fun imsCodecsDisabledWithExactSdp() {
+        val amr = CodecConfig.imsCodecPreferences.first { it.name == "AMR-WB" }
+        assertFalse(amr.enabled); assertEquals(0, amr.pjsipPriority)
+        assertEquals("AMR-WB/16000/1", amr.pjsipCodecId)
+        assertTrue(amr.sdpLines.any { it.contains("octet-align=1") })
+        assertTrue(amr.sdpLines.any { it.contains("mode-set=0,1,2,3,4,5,6,7,8") })
+        assertTrue(amr.sdpLines.contains("a=ptime:20"))
+        val evs = CodecConfig.imsCodecPreferences.first { it.name == "EVS" }
+        assertFalse(evs.enabled); assertEquals(0, evs.pjsipPriority)
+        assertTrue(evs.sdpLines.any { it.startsWith("a=rtpmap:97 EVS/16000/1") })
+        assertTrue(CodecConfig.PJSIP_CODEC_CONFIG.contains("jb_min_pre = 20"))
+        assertTrue(CodecConfig.PJSIP_CODEC_CONFIG.contains("jb_max_pre = 60"))
+        assertTrue(CodecConfig.PJSIP_CODEC_CONFIG.contains("jb_max     = 60"))
+    }
+
+    @Test fun opusSdpMungeExact() {
+        val sdp = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111 126\r\n" +
+            "a=rtpmap:111 opus/48000/2\r\na=fmtp:111 minptime=10\r\n" +
+            "a=rtpmap:126 telephone-event/48000\r\n"
+        val out = CodecConfig.applyOpusSdp(sdp)
+        assertTrue(out.contains(
+            "a=fmtp:111 minptime=10;useinbandfec=1;usedtx=1;stereo=0;" +
+                "sprop-stereo=0;maxaveragebitrate=32000"))
+        assertTrue(out.contains("a=ptime:20"))
+        assertTrue(out.contains("a=maxptime:20"))
+        assertTrue(out.contains("a=rtpmap:126 telephone-event/48000"))
+        // No Opus -> unchanged, AMR-WB never injected on WebRTC path.
+        assertEquals("v=0", CodecConfig.applyOpusSdp("v=0"))
+        assertFalse(out.contains("AMR-WB"))
+    }
 }

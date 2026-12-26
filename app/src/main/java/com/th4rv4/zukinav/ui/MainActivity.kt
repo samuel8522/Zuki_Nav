@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -101,6 +102,29 @@ class MainActivity : Activity() {
         val location = android.content.IntentFilter(android.location.LocationManager.PROVIDERS_CHANGED_ACTION)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(locationReceiver, location, RECEIVER_NOT_EXPORTED)
         else registerReceiver(locationReceiver, location)
+    }
+
+    /**
+     * Hardware PTT key path: helmet/headset hook or dedicated PTT key
+     * (keycode 229 on PTT handsets) drives the same direct listener-thread
+     * floor request as the floating PTT, only while Talk/Group is joined.
+     * Volume/music keys are never hijacked.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val isPttKey = event.keyCode == KeyEvent.KEYCODE_HEADSETHOOK ||
+            event.keyCode == 229 // KEYCODE_PTT on dedicated PTT devices
+        if (isPttKey) {
+            val engine = LiveEngine.active
+            if (engine != null && engine.joinedCode.isNotBlank()) {
+                when (event.action) {
+                    KeyEvent.ACTION_DOWN ->
+                        if (event.repeatCount == 0) engine.externalPtt(true)
+                    KeyEvent.ACTION_UP -> engine.externalPtt(false)
+                }
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onNewIntent(intent: Intent) {
