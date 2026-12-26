@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>ThrottleTrail Talk</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--card:#16213a;--line:#2a3a5f;--txt:#f2f6ff;--mut:#9db0d0;--acc:#22c55e;--warn:#f59e0b;--bad:#ef4444}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:14px}
+h1{font-size:22px;margin:2px 0}h2{font-size:14px;color:var(--mut);margin:16px 0 8px;text-transform:uppercase;letter-spacing:.06em}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin:10px 0}
+label{font-size:12px;color:var(--mut);display:block;margin:8px 0 4px}
+input,select{width:100%;padding:13px;border-radius:12px;border:1px solid var(--line);background:#0e1830;color:var(--txt);font-size:17px}
+#code{text-transform:uppercase;letter-spacing:.25em;font-weight:700;text-align:center;font-size:24px}
+button{border:0;border-radius:14px;padding:14px 16px;font-size:16px;font-weight:650;background:#24365e;color:var(--txt);cursor:pointer}
+button:active{transform:scale(.99)}button:disabled{opacity:.45}
+.row{display:flex;gap:10px}.row>*{flex:1}
+.primary{background:var(--acc);color:#04150a}.danger{background:var(--bad);color:#fff}
+#status{font-size:14px;color:var(--mut);line-height:1.45}
+#status b{color:var(--txt)}
+#ptt{width:100%;height:128px;border-radius:24px;font-size:26px;background:var(--acc);color:#04150a;touch-action:none;user-select:none;-webkit-user-select:none}
+#ptt.talking{background:var(--warn);color:#1a1000}
+.toggle.on{background:var(--acc);color:#04150a}
+.rider{display:flex;justify-content:space-between;align-items:center;padding:11px 12px;border:1px solid var(--line);border-radius:12px;margin:7px 0;background:#101c36}
+.rider.talking{border-color:var(--acc);box-shadow:0 0 0 2px rgba(34,197,94,.35)}
+.dot{width:11px;height:11px;border-radius:50%;background:#64748b;display:inline-block;margin-right:8px}
+.dot.on{background:var(--acc)}.small{font-size:12px;color:var(--mut)}
+#groupLog div{padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}
+.hidden{display:none!important}.note{font-size:12px;color:var(--mut);line-height:1.5}
+</style></head><body>
+<h1 id="title">Live Talk</h1>
+<div id="status">Not joined. Create a channel or enter a code from another rider.</div>
+
+<div class="card" id="joinCard">
+  <label>Your name</label><input id="name" maxlength="24" autocomplete="off" placeholder="Sammy">
+  <label>Channel code (4–8 characters)</label><input id="code" maxlength="8" autocomplete="off" autocapitalize="characters" placeholder="ABC123">
+  <div id="roleWrap" class="hidden"><label>Group role</label>
+    <select id="role"><option value="rider">Rider</option><option value="lead">Lead</option><option value="tail">Tail</option></select></div>
+  <div class="row" style="margin-top:12px">
+    <button id="createBtn" class="primary">Create channel</button>
+    <button id="joinBtn">Join code</button>
+  </div>
+  <p class="note">Same code in the app or ThrottleTrail Space = same live channel. Voice is live peer-to-peer over Wi-Fi / mobile internet. Bluetooth is for your helmet headset; it is not a phone-to-phone mesh here.</p>
+</div>
+
+<div class="card hidden" id="talkCard">
+  <div class="row"><button id="shareBtn">Invite / share</button><button id="copyBtn">Copy code</button><button id="leaveBtn" class="danger">Leave</button></div>
+  <h2>Riders (<span id="count">1</span>/12)</h2><div id="roster"></div>
+  <button id="ptt">HOLD TO TALK</button>
+  <div class="row" style="margin-top:10px">
+    <button id="openMicBtn" class="toggle">Open mic: OFF</button>
+    <button id="muteBtn" class="toggle">Mute: OFF</button>
+  </div>
+  <p class="note">Mic sends only while you hold, unless Open mic is on. Keep the app open while riding; Android may pause voice if the app is killed.</p>
+</div>
+
+<div class="card hidden" id="groupCard">
+  <h2>Group stops &amp; hazards</h2>
+  <input id="groupText" maxlength="90" placeholder="e.g. Fuel stop at next bunk / gravel on left">
+  <div class="row" style="margin-top:10px"><button id="stopBtn">Broadcast stop</button><button id="hazardBtn">Broadcast hazard</button></div>
+  <div id="groupLog"></div>
+</div>
+<div id="audios"></div>
+
+<script>
+"use strict";
+const CONFIG = /*__TT_CONFIG__*/ null;
+const BROKERS=["wss://broker.emqx.io:8084/mqtt","wss://broker.hivemq.com:8884/mqtt"];
+const ICE=[{urls:"stun:stun.l.google.com:19302"},{urls:"stun:stun1.l.google.com:19302"},
+ {urls:"turn:openrelay.metered.ca:80",username:"openrelayproject",credential:"openrelayproject"},
+ {urls:"turn:openrelay.metered.ca:443",username:"openrelayproject",credential:"openrelayproject"},
+ {urls:"turns:openrelay.metered.ca:443",username:"openrelayproject",credential:"openrelayproject"}];
+const $=id=>document.getElementById(id);
+const myId=(crypto.randomUUID?crypto.randomUUID():"id-"+Date.now()+"-"+Math.random().toString(16).slice(2)).replace(/-/g,"").slice(0,20);
+let code="",myName="Rider",role="rider",mode="talk",joined=false,ws=null,brokerIdx=0,reconnectMs=1000,pingTimer=null,helloTimer=null,expireTimer=null;
+let key=null,localStream=null,pttHeld=false,openMic=false,muted=false;
+const peers=new Map(); // id -> {pc,name,role,talking,openMic,last,iceQueue,audio}
+const groupItems=[];
+function normalizeCode(s){return String(s||"").toUpperCase().replace(/[^A-Z0-9]/g,"").slice(0,8);}
+function validCode(s){return /^[A-Z0-9]{4,8}$/.test(s);}
+function genCode(){const a="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";let s="";const r=new Uint8Array(6);crypto.getRandomValues(r);for(const b of r)s+=a[b%a.length];return s;}
+function setStatus(html){$("status").innerHTML=html;}
+function esc(s){return String(s||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function talkingNow(){return (pttHeld||openMic)&&!muted&&!!localStream;}
+function applyMic(){if(localStream)localStream.getAudioTracks().forEach(t=>t.enabled=talkingNow());
+  $("ptt").classList.toggle("talking",talkingNow());
+  $("ptt").textContent=muted?"MUTED":(talkingNow()?"TALKING…":"HOLD TO TALK");renderRoster();}
+function chime(up){try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return;const ctx=chime.ctx||(chime.ctx=new C());
+  const o=ctx.createOscillator(),g=ctx.createGain();o.frequency.value=up?880:587;g.gain.value=.08;
+  o.connect(g);g.connect(ctx.destination);o.start();g.gain.exponentialRampToValueAtTime(.0001,ctx.currentTime+.16);o.stop(ctx.currentTime+.17);}catch(e){}}
+/* ---- crypto: AES-GCM, key = SHA-256("tt-talk-v1:"+CODE), payload {v:1,enc:b64(iv+ciphertext)} ---- */
+async function deriveKey(c){const d=await crypto.subtle.digest("SHA-256",new TextEncoder().encode("tt-talk-v1:"+c));
+  return crypto.subtle.importKey("raw",d,{name:"AES-GCM"},false,["encrypt","decrypt"]);}
+function b64enc(bytes){let s="";for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode.apply(null,bytes.subarray(i,i+8192));return btoa(s);}
+function b64dec(s){const bin=atob(s),out=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)out[i]=bin.charCodeAt(i);return out;}
+async function encryptMsg(obj){const iv=crypto.getRandomValues(new Uint8Array(12));
+  const ct=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv},key,new TextEncoder().encode(JSON.stringify(obj))));
+  const all=new Uint8Array(12+ct.length);all.set(iv);all.set(ct,12);
+  return JSON.stringify({v:1,enc:b64enc(all)});}
+async function decryptMsg(text){const o=JSON.parse(text);if(o.v!==1||!o.enc)throw new Error("bad payload");
+  const all=b64dec(o.enc),iv=all.subarray(0,12),ct=all.subarray(12);
+  const pt=await crypto.subtle.decrypt({name:"AES-GCM",iv},key,ct);
+  return JSON.parse(new TextDecoder().decode(pt));}
+/* ---- minimal MQTT 3.1.1 over WebSocket (QoS 0) ---- */
+function encLen(n){const out=[];do{let b=n%128;n=Math.floor(n/128);if(n>0)b|=128;out.push(b);}while(n>0);return out;}
+function encStr(s){const b=new TextEncoder().encode(s);return [(b.length>>8)&255,b.length&255,...b];}
+function packet(type,body){return new Uint8Array([type,...encLen(body.length),...body]);}
+function mqttConnect(){const cid="tt-"+myId;
+  const body=[...encStr("MQTT"),4,0x02,0,60,...encStr(cid)];ws.send(packet(0x10,body));}
+function mqttSubscribe(topic){ws.send(packet(0x82,[0,1,...encStr(topic),0]));}
+function mqttPublish(topic,payload){if(!ws||ws.readyState!==1)return;
+  const body=[...encStr(topic),...new TextEncoder().encode(payload)];ws.send(packet(0x30,body));}
+function parsePackets(buf){const out=[];let off=0;
+  while(off<buf.length){let mult=1,len=0,i=off+1,digit;
+    do{if(i>=buf.length)return{packets:out,rest:buf.subarray(off)};digit=buf[i++];len+=(digit&127)*mult;mult*=128;}while(digit&128);
+    if(i+len>buf.length)return{packets:out,rest:buf.subarray(off)};
+    out.push({type:buf[off]>>4,body:buf.subarray(i,i+len)});off=i+len;}
+  return{packets:out,rest:new Uint8Array(0)};}
+let rxBuf=new Uint8Array(0);
+function connectMqtt(){if(!joined)return;
+  const url=BROKERS[brokerIdx%BROKERS.length];
+  setStatus("Joining <b>"+esc(code)+"</b> · connecting…");
+  try{ws=new WebSocket(url,"mqtt");}catch(e){scheduleReconnect();return;}
+  ws.binaryType="arraybuffer";
+  ws.onopen=()=>{mqttConnect();};
+  ws.onmessage=async ev=>{const chunk=new Uint8Array(ev.data);
+    const merged=new Uint8Array(rxBuf.length+chunk.length);merged.set(rxBuf);merged.set(chunk,rxBuf.length);
+    const parsed=parsePackets(merged);rxBuf=parsed.rest;
+    for(const p of parsed.packets){
+      if(p.type===2){ // CONNACK
+        if(p.body[1]!==0){setStatus("Signaling refused — retrying on backup…");try{ws.close();}catch(e){}continue;}
+        reconnectMs=1000;mqttSubscribe("tt-talk/v1/"+code);
+        setStatus("Live on <b>"+esc(code)+"</b> · "+(brokerIdx%BROKERS.length===0?"primary":"backup")+" signaling · voice peer-to-peer");
+        sendHello();restartAllIce();
+        clearInterval(pingTimer);pingTimer=setInterval(()=>{if(ws&&ws.readyState===1)ws.send(new Uint8Array([0xC0,0]));},25000);
+      }else if(p.type===3){ // PUBLISH
+        const tlen=(p.body[0]<<8)|p.body[1];
+        const payload=new TextDecoder().decode(p.body.subarray(2+tlen));
+        try{const msg=await decryptMsg(payload);await handleMsg(msg);}catch(e){/* not for us / corrupt */}
+      }
+    }};
+  ws.onclose=()=>{clearInterval(pingTimer);if(joined){setStatus("Connection lost — reconnecting to <b>"+esc(code)+"</b>…");scheduleReconnect();}};
+  ws.onerror=()=>{try{ws.close();}catch(e){}};
+}
+function scheduleReconnect(){if(!joined)return;brokerIdx++;
+  setTimeout(connectMqtt,reconnectMs);reconnectMs=Math.min(reconnectMs*2,15000);}
+/* ---- signaling messages ---- */
+async function send(obj){if(!joined||!key)return;
+  const base={from:myId,name:myName,talking:talkingNow(),openMic,role,ts:Date.now()};
+  mqttPublish("tt-talk/v1/"+code,await encryptMsg(Object.assign(base,obj)));}
+function sendHello(){send({t:"hello"});}
+function sendState(){send({t:"state"});}
+async function handleMsg(m){if(!m||m.from===myId)return;
+  if(m.to&&m.to!==myId&&m.t!=="hello")return;
+  const now=Date.now();
+  if(m.t==="bye"){removePeer(m.from);return;}
+  if(m.t==="group"){addGroupItem(m);upsertPeer(m,now);return;}
+  const isNew=!peers.has(m.from);
+  if(isNew&&peers.size>=11){setStatus("Channel full (12 riders).");return;}
+  const peer=upsertPeer(m,now);
+  if(m.t==="hello"||m.t==="state"){
+    if(myId<m.from&&(!peer.pc||["failed","disconnected","closed"].includes(peer.pc.connectionState)||isNew)){
+      await offerTo(m.from,false);
+    }
+  }else if(m.t==="offer"&&m.sdp){
+    const p=ensurePc(m.from);
+    try{
+      if(p.pc.signalingState!=="stable"){try{await p.pc.setLocalDescription({type:"rollback"});}catch(e){}}
+      await p.pc.setRemoteDescription({type:"offer",sdp:m.sdp});
+      await flushIce(p);
+      const ans=await p.pc.createAnswer();await p.pc.setLocalDescription(ans);
+      send({t:"answer",to:m.from,sdp:ans.sdp});
+    }catch(e){console.warn("offer",e);}
+  }else if(m.t==="answer"&&m.sdp){
+    const p=peers.get(m.from);if(p&&p.pc&&p.pc.signalingState==="have-local-offer"){
+      try{await p.pc.setRemoteDescription({type:"answer",sdp:m.sdp});await flushIce(p);}catch(e){console.warn("answer",e);}}
+  }else if(m.t==="ice"&&m.cand){
+    const p=peers.get(m.from);if(!p)return;
+    if(p.pc&&p.pc.remoteDescription){try{await p.pc.addIceCandidate(m.cand);}catch(e){}}
+    else p.iceQueue.push(m.cand);
+  }
+  renderRoster();
+}
+function upsertPeer(m,now){let p=peers.get(m.from);
+  if(!p){p={pc:null,name:m.name||"Rider",role:m.role||"rider",talking:false,openMic:false,last:now,iceQueue:[],audio:null};peers.set(m.from,p);}
+  p.name=m.name||p.name;p.role=m.role||p.role;p.last=now;
+  if(typeof m.talking==="boolean")p.talking=m.talking;
+  if(typeof m.openMic==="boolean")p.openMic=m.openMic;
+  return p;}
+function ensurePc(id){const p=peers.get(id)||upsertPeer({from:id},Date.now());
+  if(p.pc&&p.pc.connectionState!=="closed")return p;
+  const pc=new RTCPeerConnection({iceServers:ICE,iceCandidatePoolSize:4});p.pc=pc;
+  if(localStream)localStream.getAudioTracks().forEach(t=>pc.addTrack(t,localStream));
+  else pc.addTransceiver("audio",{direction:"recvonly"});
+  pc.onicecandidate=e=>{if(e.candidate)send({t:"ice",to:id,cand:e.candidate.toJSON?e.candidate.toJSON():e.candidate});};
+  pc.ontrack=e=>{let a=p.audio;
+    if(!a){a=document.createElement("audio");a.autoplay=true;a.playsInline=true;$("audios").appendChild(a);p.audio=a;}
+    a.srcObject=e.streams[0]||new MediaStream([e.track]);a.play().catch(()=>{});};
+  pc.onconnectionstatechange=()=>{renderRoster();
+    if(["failed","disconnected"].includes(pc.connectionState)&&joined&&myId<id)
+      setTimeout(()=>{if(joined&&peers.has(id))offerTo(id,true);},1200);};
+  pc.oniceconnectionstatechange=()=>renderRoster();
+  return p;}
+async function flushIce(p){const q=p.iceQueue.splice(0);
+  for(const c of q){try{await p.pc.addIceCandidate(c);}catch(e){}}}
+async function offerTo(id,restart){const p=ensurePc(id);
+  try{const offer=await p.pc.createOffer(restart?{iceRestart:true}:{offerToReceiveAudio:true});
+    await p.pc.setLocalDescription(offer);
+    send({t:"offer",to:id,sdp:offer.sdp});}catch(e){console.warn("offerTo",e);}}
+function restartAllIce(){for(const id of peers.keys())if(myId<id)offerTo(id,true);}
+function removePeer(id){const p=peers.get(id);if(!p)return;
+  try{if(p.pc)p.pc.close();}catch(e){}
+  if(p.audio)p.audio.remove();peers.delete(id);renderRoster();}
+function renderRoster(){const el=$("roster");if(!el)return;
+  $("count").textContent=String(peers.size+1);
+  let html='<div class="rider'+(talkingNow()?" talking":"")+'"><span><span class="dot on"></span><b>'+esc(myName)+'</b> (you'+(role!=="rider"?" · "+esc(role):"")+')</span><span class="small">'+(talkingNow()?"talking":openMic?"open mic":"")+'</span></div>';
+  for(const p of peers.values()){
+    const st=p.pc?p.pc.connectionState:"joining";
+    html+='<div class="rider'+(p.talking?" talking":"")+'"><span><span class="dot'+(st==="connected"?" on":"")+'"></span><b>'+esc(p.name)+'</b>'+(p.role&&p.role!=="rider"?" · "+esc(p.role):"")+'</span><span class="small">'+(p.talking?"talking":st)+'</span></div>';}
+  el.innerHTML=html;}
+function addGroupItem(m){const kind=m.kind==="hazard"?"⚠ Hazard":"■ Stop";
+  groupItems.unshift({kind,text:m.text||"",name:m.name||"Rider",ts:m.ts||Date.now()});
+  $("groupLog").innerHTML=groupItems.slice(0,30).map(g=>
+    "<div><b>"+esc(g.kind)+"</b> "+esc(g.text)+'<br><span class="small">'+esc(g.name)+" · "+new Date(g.ts).toLocaleTimeString()+"</span></div>").join("");
+  if(window.AndroidTalk&&AndroidTalk.onGroup)try{AndroidTalk.onGroup(m.kind||"stop",m.text||"",m.name||"");}catch(e){}}
+/* ---- join / leave ---- */
+async function acquireMic(){if(localStream)return true;
+  try{localStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
+    localStream.getAudioTracks().forEach(t=>t.enabled=false);return true;}
+  catch(e){setStatus("Mic not allowed — you can listen, but not talk. Allow microphone and rejoin.");return false;}}
+async function join(c){c=normalizeCode(c);
+  if(!validCode(c)){setStatus("Enter a 4–8 character code (letters/numbers).");return;}
+  code=c;myName=($("name").value.trim()||"Rider").slice(0,24);role=$("role").value||"rider";
+  $("code").value=code;key=await deriveKey(code);joined=true;brokerIdx=0;reconnectMs=1000;
+  await acquireMic();
+  $("joinCard").classList.add("hidden");$("talkCard").classList.remove("hidden");
+  if(mode==="group")$("groupCard").classList.remove("hidden");
+  applyMic();renderRoster();connectMqtt();
+  clearInterval(helloTimer);helloTimer=setInterval(sendHello,5000);
+  clearInterval(expireTimer);expireTimer=setInterval(()=>{const now=Date.now();
+    for(const[id,p]of[...peers])if(now-p.last>16000)removePeer(id);},2000);
+  if(window.AndroidTalk&&AndroidTalk.onJoined)try{AndroidTalk.onJoined(code,myName,role);}catch(e){}}
+async function leave(){if(joined)await send({t:"bye"});
+  joined=false;clearInterval(helloTimer);clearInterval(expireTimer);clearInterval(pingTimer);
+  for(const id of[...peers.keys()])removePeer(id);
+  if(ws){try{ws.close();}catch(e){}ws=null;}
+  pttHeld=false;openMic=false;muted=false;applyMic();syncToggles();
+  $("talkCard").classList.add("hidden");$("groupCard").classList.add("hidden");$("joinCard").classList.remove("hidden");
+  setStatus("Left channel "+esc(code)+".");
+  if(window.AndroidTalk&&AndroidTalk.onLeave)try{AndroidTalk.onLeave();}catch(e){}}
+function syncToggles(){$("openMicBtn").textContent="Open mic: "+(openMic?"ON":"OFF");
+  $("openMicBtn").classList.toggle("on",openMic);
+  $("muteBtn").textContent="Mute: "+(muted?"ON":"OFF");$("muteBtn").classList.toggle("on",muted);}
+/* ---- UI wiring ---- */
+$("createBtn").onclick=()=>{const c=genCode();$("code").value=c;join(c);};
+$("joinBtn").onclick=()=>join($("code").value);
+$("leaveBtn").onclick=leave;
+$("shareBtn").onclick=()=>{const text="Join my ThrottleTrail "+(mode==="group"?"group ride":"Talk")+" — code "+code+"\nOpen: throttletrail://join?code="+code+"\nOr open ThrottleTrail → "+(mode==="group"?"Group":"Talk")+" and enter "+code;
+  if(window.AndroidTalk&&AndroidTalk.share)AndroidTalk.share(text);
+  else if(navigator.share)navigator.share({title:"ThrottleTrail",text}).catch(()=>{});
+  else navigator.clipboard&&navigator.clipboard.writeText(text);};
+$("copyBtn").onclick=()=>{if(window.AndroidTalk&&AndroidTalk.copy)AndroidTalk.copy(code);
+  else if(navigator.clipboard)navigator.clipboard.writeText(code);setStatus("Code <b>"+esc(code)+"</b> copied.");};
+const ptt=$("ptt");
+function pttDown(e){e.preventDefault();if(muted)return;pttHeld=true;chime(true);applyMic();sendState();}
+function pttUp(e){e.preventDefault();if(!pttHeld)return;pttHeld=false;chime(false);applyMic();sendState();}
+ptt.addEventListener("pointerdown",pttDown);ptt.addEventListener("pointerup",pttUp);
+ptt.addEventListener("pointercancel",pttUp);ptt.addEventListener("pointerleave",pttUp);
+ptt.addEventListener("contextmenu",e=>e.preventDefault());
+$("openMicBtn").onclick=()=>{openMic=!openMic;syncToggles();applyMic();sendState();};
+$("muteBtn").onclick=()=>{muted=!muted;if(muted)pttHeld=false;syncToggles();applyMic();sendState();};
+$("stopBtn").onclick=()=>broadcastGroup("stop");
+$("hazardBtn").onclick=()=>broadcastGroup("hazard");
+function broadcastGroup(kind){const text=$("groupText").value.trim();if(!text)return;
+  const m={t:"group",kind,text};send(m);
+  addGroupItem(Object.assign({name:myName,ts:Date.now()},m));$("groupText").value="";}
+window.addEventListener("online",()=>{if(!joined)return;
+  if(!ws||ws.readyState>1)connectMqtt();restartAllIce();sendHello();});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&joined){sendHello();
+  if(!ws||ws.readyState>1)connectMqtt();}});
+/* native / Space config */
+if(CONFIG){mode=CONFIG.mode||"talk";
+  if(mode==="group"){$("title").textContent="Group Ride Live";$("roleWrap").classList.remove("hidden");}
+  if(CONFIG.name)$("name").value=CONFIG.name;
+  if(CONFIG.role)$("role").value=CONFIG.role;
+  if(CONFIG.code){$("code").value=normalizeCode(CONFIG.code);if(CONFIG.autoJoin!==false)join(CONFIG.code);}}
+window.TTTalk={join,leave,normalizeCode,genCode,myId:()=>myId,code:()=>code};
+</script></body></html>

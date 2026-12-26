@@ -56,6 +56,27 @@ data class RideMotion(
             at to tenths / 10.0
         }
 
+        /** One altitude point: time, metres, place/speed/temp when kept. */
+        data class AltPoint(
+            val at: Long, val altitudeM: Double, val lat: Double?, val lng: Double?,
+            val speedKmh: Double, val engineTempC: Int?,
+        )
+
+        /** The ~1 Hz altitude series (`A` rows): GPS or barometer altitude. */
+        fun altitudes(lines: List<String>): List<AltPoint> = lines.mapNotNull { line ->
+            if (!line.startsWith("A ")) return@mapNotNull null
+            val p = line.split(' ')
+            if (p.size < 7) return@mapNotNull null
+            AltPoint(
+                at = p[1].toLongOrNull() ?: return@mapNotNull null,
+                altitudeM = (p[2].toIntOrNull() ?: return@mapNotNull null) / 10.0,
+                lat = p[3].toDoubleOrNull(),
+                lng = p[4].toDoubleOrNull(),
+                speedKmh = (p[5].toIntOrNull() ?: 0) / 10.0,
+                engineTempC = p[6].toIntOrNull(),
+            )
+        }
+
         /** The hard brakings and accelerations, with where they happened if known. */
         fun events(lines: List<String>): List<Event> = lines.mapNotNull { line ->
             if (!line.startsWith("E ")) return@mapNotNull null

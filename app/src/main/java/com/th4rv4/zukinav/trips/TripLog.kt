@@ -235,7 +235,16 @@ object TripLog {
     private fun save(ctx: Context, trip: Trip): Boolean {
         val prefs = Prefs(ctx)
         if (RouteRecorder.recordingId == trip.id) RouteRecorder.stop()
-        if (MotionRecorder.recordingId == trip.id) MotionRecorder.stop()
+        var motionFlushing = false
+        if (MotionRecorder.recordingId == trip.id) {
+            motionFlushing = true
+            // Drive auto-export waits for the lean/altitude series to hit disk.
+            MotionRecorder.stop {
+                if (trip.distanceKm >= (if (prefs.skipShortTrips) SHORT_RIDE_KM else 0.1)) {
+                    com.th4rv4.zukinav.backup.Backup.afterTrip(ctx.applicationContext)
+                }
+            }
+        }
         RideTemps.flush(ctx)
         val minKm = if (prefs.skipShortTrips) SHORT_RIDE_KM else 0.1
         if (trip.distanceKm < minKm) {
@@ -248,7 +257,7 @@ object TripLog {
         AppLog.d("Trips", "Ride saved: ${trip.distanceKm} km, top ${trip.topSpeedKmh} km/h · Zuki Nav ${AppLog.version}")
         val app = ctx.applicationContext
         TripStore.add(app, trip)
-        com.th4rv4.zukinav.backup.Backup.afterTrip(app)
+        if (!motionFlushing) com.th4rv4.zukinav.backup.Backup.afterTrip(app)
         if (trip.startLat != null || trip.endLat != null) {
             Thread {
                 val withNames = trip.copy(

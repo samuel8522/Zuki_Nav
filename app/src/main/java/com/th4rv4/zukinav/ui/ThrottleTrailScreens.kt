@@ -139,27 +139,6 @@ class ExploreScreen(host: MainActivity) : Screen(host) {
             .setNegativeButton("Cancel", null).show()
     }
 
-    private fun expenses() {
-        val items = TTStore.list(host, "expenses")
-        val total = items.sumOf { it.substringAfterLast("₹").toDoubleOrNull() ?: 0.0 }
-        var label = ""; var amount = ""
-        val form = host.ui.vstack(10,
-            host.ui.text(if (items.isEmpty()) "No expenses yet." else items.joinToString("\n") + "\n\nTotal ₹${total.roundToInt()}", 14f, Palette.TEXT_SOFT),
-            host.ui.input("", "What (fuel / food / toll…)") { label = it },
-            host.ui.input("", "Amount ₹", numeric = true) { amount = it },
-        ).apply { setPadding(host.ui.dp(20), host.ui.dp(8), host.ui.dp(20), 0) }
-        AlertDialog.Builder(host, host.dialogTheme).setTitle("Trip expenses").setView(form)
-            .setPositiveButton("Add") { _, _ ->
-                val amt = amount.toDoubleOrNull()
-                if (label.isNotBlank() && amt != null) {
-                    items += "$label ₹${amt.roundToInt()}"
-                    TTStore.putList(host, "expenses", items)
-                    host.toast("Expense added")
-                } else host.toast("Enter what and amount")
-            }
-            .setNegativeButton("Close", null).show()
-    }
-
     private fun build(): View {
         val plan = TTStore.get(host, "plan")
         return host.page(
@@ -173,11 +152,13 @@ class ExploreScreen(host: MainActivity) : Screen(host) {
                 tile(host, R.drawable.ic_fuel, "Petrol Nearby") { maps("petrol pump near me") },
                 tile(host, R.drawable.ic_sec_wrench, "Service Nearby") { maps("motorcycle service near me") },
                 tile(host, R.drawable.ic_globe, "Food Nearby") { maps("restaurant near me") },
-                tile(host, R.drawable.ic_heart, "Expenses") { expenses() },
+                tile(host, R.drawable.ic_heart, "Expenses") { host.showExpenses() },
                 tile(host, R.drawable.ic_sec_gauge, "Speedo") { host.showSpeedo() },
                 tile(host, R.drawable.ic_tab_trips, "Group") { host.showGroup() },
-                tile(host, R.drawable.ic_sec_route, "Memories") { host.showTab(MainActivity.Tab.PREVIOUS) },
-                tile(host, R.drawable.ic_globe, "AI") { host.toast("AI tips: check range, fuel and service in Garage before a long ride") },
+                tile(host, R.drawable.ic_sec_route, "Memories") { host.showMemories() },
+                tile(host, R.drawable.ic_globe, "AI") { host.showAi() },
+                tile(host, R.drawable.ic_sec_gauge, "Helmet Voice") { host.showHelmet() },
+                tile(host, R.drawable.ic_heart, "Music") { showMusic(host) },
             ),
             if (plan.isNotBlank()) host.ui.card(
                 host.ui.sectionLabel("PLANNED TRIP"),
@@ -186,7 +167,13 @@ class ExploreScreen(host: MainActivity) : Screen(host) {
             ) else host.ui.card(
                 host.ui.text("Create Ride / Invite Friend", 16f, Palette.TEXT, Ui.Weight.BOLD),
                 host.ui.button("Invite a rider", Ui.Btn.PRIMARY, 50) {
-                    host.shareText("ThrottleTrail ride", "Join my ThrottleTrail ride. Open Talk and join my channel code.")
+                    var c = com.th4rv4.zukinav.talk.TalkCodes.normalize(TTStore.get(host, "group_code"))
+                    if (!com.th4rv4.zukinav.talk.TalkCodes.isValid(c)) {
+                        c = com.th4rv4.zukinav.talk.TalkCodes.generate()
+                        TTStore.put(host, "group_code", c)
+                    }
+                    host.shareText("ThrottleTrail group ride",
+                        com.th4rv4.zukinav.talk.TalkCodes.inviteText(c, group = true))
                 },
             ),
             host.ui.sectionLabel("ROUTE IDEAS"),
@@ -198,10 +185,7 @@ class ExploreScreen(host: MainActivity) : Screen(host) {
             ),
             host.ui.sectionLabel("MORE"),
             host.ui.listCard(
-                host.ui.navRow("Music", "Spotify") {
-                    try { host.startActivity(host.packageManager.getLaunchIntentForPackage("com.spotify.music")!!) }
-                    catch (e: Exception) { host.openUrl("https://open.spotify.com") }
-                },
+                host.ui.navRow("Music controls", "Play / pause / next") { showMusic(host) },
                 host.ui.navRow("Settings & Cluster Setup") { host.showSettingsTab() },
                 host.ui.navRow("Dash Test (parked)") { host.showDashTest() },
             ),
@@ -265,7 +249,12 @@ class SpeedoScreen(host: MainActivity) : Screen(host), SensorEventListener, Loca
     private val leanMax = host.ui.text("", 13f, Palette.MUTED).apply { gravity = Gravity.CENTER }
     private val gearText = host.ui.text("", 14f, Palette.MUTED).apply { gravity = Gravity.CENTER }
     private var gpsSpeed = 0f
-    private var rawRoll = 0f
+    private var rawRoll = 0f            // fused live lean, calibration applied
+    private var gravityRoll = 0f        // roll from gravity vector alone
+    private var gyroRateDegS = 0.0      // roll rate about forward axis (portrait mount)
+    private var lastFilterNs = 0L
+    private var lastRefreshMs = 0L
+    private val leanFilter = com.th4rv4.zukinav.motion.LeanFilter()
     private var maxL = 0f; private var maxR = 0f
     private val sensorManager = host.getSystemService(Context.SENSOR_SERVICE) as SensorManager
     private val locationManager = host.getSystemService(Context.LOCATION_SERVICE) as LocationManager
@@ -300,7 +289,9 @@ class SpeedoScreen(host: MainActivity) : Screen(host), SensorEventListener, Loca
             host.ui.card(
                 leanText, leanMax,
                 host.ui.button("Calibrate lean zero (parked, phone mounted)", Ui.Btn.SECONDARY, 50) {
-                    TTStore.putFloat(host, "lean_zero", rawRoll)
+                    TTStore.putFloat(host, "lean_zero", gravityRoll)
+                    leanFilter.calibrationDeg = gravityRoll.toDouble()
+                    leanFilter.reset()
                     maxL = 0f; maxR = 0f
                     host.toast("Lean calibrated")
                     refresh()
@@ -332,7 +323,7 @@ class SpeedoScreen(host: MainActivity) : Screen(host), SensorEventListener, Loca
             speed < 110 -> "5 (estimated)"; else -> "6 (estimated)"
         }
         gearText.text = "Gear $gear — cluster sends no gear/RPM"
-        val lean = rawRoll - TTStore.getFloat(host, "lean_zero", 0f)
+        val lean = rawRoll
         if (lean < -maxL) maxL = -lean
         if (lean > maxR) maxR = lean
         leanText.text = when {
@@ -345,10 +336,15 @@ class SpeedoScreen(host: MainActivity) : Screen(host), SensorEventListener, Loca
 
     override fun onShow() {
         DashService.addStateListener(stateListener)
+        leanFilter.calibrationDeg = TTStore.getFloat(host, "lean_zero", 0f).toDouble()
+        leanFilter.reset(); lastFilterNs = 0
         sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)?.let {
-            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
+            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
         } ?: sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let {
-            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
+            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+        }
+        sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)?.let {
+            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
         }
         if (host.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
             try {
@@ -365,9 +361,21 @@ class SpeedoScreen(host: MainActivity) : Screen(host), SensorEventListener, Loca
     }
 
     override fun onSensorChanged(event: SensorEvent) {
-        val x = event.values[0]; val y = event.values[1]
-        rawRoll = Math.toDegrees(atan2(x.toDouble(), y.toDouble())).toFloat()
-        refresh()
+        // Complementary fusion: gyro carries fast lean changes, gravity
+        // vector pulls drift back. Portrait, screen facing the rider, so
+        // gyro z is roll rate about the forward axis (right lean positive).
+        when (event.sensor.type) {
+            Sensor.TYPE_GYROSCOPE -> gyroRateDegS = Math.toDegrees(event.values[2].toDouble())
+            else -> {
+                val x = event.values[0]; val y = event.values[1]
+                gravityRoll = Math.toDegrees(atan2(x.toDouble(), y.toDouble())).toFloat()
+            }
+        }
+        val dt = if (lastFilterNs == 0L) 0.0 else (event.timestamp - lastFilterNs) / 1e9
+        lastFilterNs = event.timestamp
+        rawRoll = leanFilter.update(gyroRateDegS, gravityRoll.toDouble(), dt).toFloat()
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastRefreshMs >= 100) { lastRefreshMs = now; refresh() }   // live ~10 Hz
     }
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
     override fun onLocationChanged(location: Location) {
@@ -377,101 +385,6 @@ class SpeedoScreen(host: MainActivity) : Screen(host), SensorEventListener, Loca
     @Deprecated("Deprecated in Java") override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
     override fun onProviderEnabled(provider: String) {}
     override fun onProviderDisabled(provider: String) {}
-}
-
-/** Talk: channels, presence, hold-to-talk UI, local messages/history. Voice transport is not wired in this native build yet — stated in-app. */
-class TalkScreen(host: MainActivity) : Screen(host) {
-    override val view: View = build()
-
-    private fun build(): View {
-        val channels = TTStore.list(host, "talk_channels")
-        if (channels.isEmpty()) {
-            channels += listOf("GearUpWheels · PUBLIC", "Coorg Ride · PUBLIC")
-            TTStore.putList(host, "talk_channels", channels)
-        }
-        val current = TTStore.get(host, "talk_current", channels.first())
-        val messages = TTStore.list(host, "talk_messages")
-        val status = host.ui.text("Channel: $current", 16f, Palette.TEXT, Ui.Weight.BOLD)
-        val presence = TTStore.get(host, "talk_presence", "Available")
-
-        val hold = host.ui.button("HOLD TO TALK", Ui.Btn.PRIMARY, 84) {}
-        hold.setOnTouchListener { v, e ->
-            when (e.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    hold.text = "TALKING…"
-                    try { ToneGenerator(AudioManager.STREAM_MUSIC, 80).startTone(ToneGenerator.TONE_PROP_BEEP, 150) } catch (ex: Exception) {}
-                    true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    hold.text = "HOLD TO TALK"
-                    val hist = TTStore.list(host, "talk_history")
-                    hist += "You talked in $current · ${java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date())}"
-                    TTStore.putList(host, "talk_history", hist.takeLast(30))
-                    v.performClick(); true
-                }
-                else -> false
-            }
-        }
-
-        var newName = ""; var joinCode = ""; var msg = ""
-        return host.page(
-            host.ui.title("Talk"),
-            host.ui.card(
-                status,
-                host.ui.text("Presence: $presence · Mic is asked only when you tap Talk/Join in the live voice build.", 13f, Palette.MUTED),
-                host.ui.segmented(listOf("Available", "Busy"), if (presence == "Busy") 1 else 0, fill = true) { i ->
-                    TTStore.put(host, "talk_presence", if (i == 1) "Busy" else "Available")
-                },
-                hold,
-                host.ui.text("Honest status: channels/messages are saved on this phone. Live two-phone voice transport is not connected in this APK yet — do not rely on it while riding.", 13f, Palette.WARN),
-            ),
-            host.ui.sectionLabel("CHANNELS"),
-            host.ui.listCard(*channels.map { ch ->
-                host.ui.navRow(ch, if (ch == current) "joined" else null) {
-                    TTStore.put(host, "talk_current", ch)
-                    status.text = "Channel: $ch"
-                    host.toast("Joined $ch")
-                }
-            }.toTypedArray()),
-            host.ui.card(
-                host.ui.input("", "New channel name") { newName = it },
-                host.ui.button("Create channel", Ui.Btn.SECONDARY, 50) {
-                    if (newName.isBlank()) { host.toast("Enter a name"); return@button }
-                    val code = (1..6).map { "ABCDEFGHJKLMNPQRSTUVWXYZ23456789".random() }.joinToString("")
-                    val ch = "$newName · $code"
-                    channels += ch
-                    TTStore.putList(host, "talk_channels", channels)
-                    TTStore.put(host, "talk_current", ch)
-                    host.toast("Created $ch — reopen Talk to see it")
-                },
-                host.ui.input("", "Join with 6-letter code") { joinCode = it.uppercase() },
-                host.ui.button("Join channel", Ui.Btn.SECONDARY, 50) {
-                    if (joinCode.length != 6) { host.toast("Code must be 6 characters"); return@button }
-                    val ch = "Private · $joinCode"
-                    if (ch !in channels) channels += ch
-                    TTStore.putList(host, "talk_channels", channels)
-                    TTStore.put(host, "talk_current", ch)
-                    status.text = "Channel: $ch"
-                    host.toast("Joined $ch")
-                },
-            ),
-            host.ui.sectionLabel("MESSAGES"),
-            host.ui.card(
-                host.ui.text(if (messages.isEmpty()) "No messages yet." else messages.takeLast(10).joinToString("\n"), 14f, Palette.TEXT_SOFT),
-                host.ui.input("", "Message") { msg = it },
-                host.ui.button("Send message", Ui.Btn.PRIMARY, 50) {
-                    if (msg.isBlank()) return@button
-                    messages += "You: $msg"
-                    TTStore.putList(host, "talk_messages", messages.takeLast(50))
-                    host.toast("Saved — reopen Talk to see it")
-                },
-            ),
-            host.ui.sectionLabel("HISTORY"),
-            host.ui.card(host.ui.text(
-                TTStore.list(host, "talk_history").takeLast(10).ifEmpty { listOf("No talk history yet.") }.joinToString("\n"),
-                14f, Palette.TEXT_SOFT)),
-        )
-    }
 }
 
 /** Rides home card: range, bars, ODO, mileage, petrol ₹/km, totals, last ride. */
@@ -518,71 +431,3 @@ fun ttHomeCard(host: MainActivity): View {
     )
 }
 
-/** Group ride equivalents: 4-char join code, roster, midway stops, hazards, helmet voice. */
-class GroupScreen(host: MainActivity) : Screen(host) {
-    override val view: View = build()
-    private fun code(): String {
-        var c = TTStore.get(host, "group_code")
-        if (c.length != 4) { c = (1..4).map { "ABCDEFGHJKMNPQRSTUVWXYZ23456789".random() }.joinToString(""); TTStore.put(host, "group_code", c) }
-        return c
-    }
-    private fun addItem(key: String, title: String, hint: String) {
-        var v = ""
-        val form = host.ui.vstack(10, host.ui.input("", hint) { v = it }).apply { setPadding(host.ui.dp(20), host.ui.dp(8), host.ui.dp(20), 0) }
-        AlertDialog.Builder(host, host.dialogTheme).setTitle(title).setView(form)
-            .setPositiveButton("Add") { _, _ ->
-                if (v.isNotBlank()) { val l = TTStore.list(host, key); l += v; TTStore.putList(host, key, l); host.showGroup() }
-            }.setNegativeButton("Cancel", null).show()
-    }
-    private fun voiceCommand() {
-        try {
-            val i = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Say: talk, SOS, fuel, stop, hazard")
-            host.startActivity(i)
-        } catch (e: Exception) { host.toast("Voice commands need a speech app / helmet Bluetooth") }
-    }
-    private fun build(): View {
-        val roster = TTStore.list(host, "group_roster")
-        val stops = TTStore.list(host, "group_stops")
-        val hazards = TTStore.list(host, "group_hazards")
-        return host.page(
-            host.ui.title("Group Ride"),
-            host.ui.card(
-                host.ui.sectionLabel("JOIN CODE"),
-                host.ui.text(code(), 40f, Palette.TEXT, Ui.Weight.BOLD),
-                host.ui.text("Share this 4-character code. Live crew map needs riders online in Talk; no background GPS tracking here.", 13f, Palette.MUTED),
-                host.ui.button("Invite riders", Ui.Btn.PRIMARY, 50) {
-                    host.shareText("ThrottleTrail group ride", "Join my group ride. Code: ${code()}. Open ThrottleTrail → Group / Talk.")
-                },
-            ),
-            grid(host,
-                tile(host, R.drawable.ic_sec_message, "Talk") { host.showTalk() },
-                tile(host, R.drawable.ic_sec_phone, "SOS") { showSosTest(host) },
-                tile(host, R.drawable.ic_sec_gauge, "Helmet Voice") { voiceCommand() },
-                tile(host, R.drawable.ic_tab_dash, "Dash") { host.showTab(MainActivity.Tab.LIVE) },
-            ),
-            host.ui.sectionLabel("RIDERS"),
-            host.ui.listCard(
-                *(if (roster.isEmpty()) listOf(host.ui.navRow("No riders added yet", "Add") { addItem("group_roster", "Add rider", "Name · lead / tail") })
-                  else roster.map { r -> host.ui.navRow(r, "") { host.toast(r) } }).toTypedArray(),
-                host.ui.navRow("Add rider", "+") { addItem("group_roster", "Add rider", "Name · lead / tail") },
-            ),
-            host.ui.sectionLabel("MIDWAY STOPS (EDITABLE)"),
-            host.ui.listCard(
-                *(if (stops.isEmpty()) listOf(host.ui.navRow("No stops yet", "Add") { addItem("group_stops", "Add stop", "Place · fuel / food / rest") })
-                  else stops.map { s -> host.ui.navRow(s, "Maps") {
-                      host.openUrl("https://www.google.com/maps/search/" + Uri.encode(s)) } }).toTypedArray(),
-                host.ui.navRow("Add / edit stop", "+") { addItem("group_stops", "Add stop", "Place · fuel / food / rest") },
-                host.ui.navRow("Clear stops", "") { TTStore.putList(host, "group_stops", mutableListOf()); host.showGroup() },
-            ),
-            host.ui.sectionLabel("ROAD HAZARDS"),
-            host.ui.listCard(
-                *(if (hazards.isEmpty()) listOf(host.ui.navRow("No hazards reported", "Report") { addItem("group_hazards", "Report hazard", "Pothole / gravel / animal · place") })
-                  else hazards.map { h -> host.ui.navRow(h, "") { host.shareText("Road hazard", h) } }).toTypedArray(),
-                host.ui.navRow("Report hazard", "+") { addItem("group_hazards", "Report hazard", "Pothole / gravel / animal · place") },
-            ),
-            host.ui.text("Tail rider: keep Talk open and call out gaps. Solo and group SOS are test-only until you approve live alerts.", 13f, Palette.MUTED),
-        )
-    }
-}

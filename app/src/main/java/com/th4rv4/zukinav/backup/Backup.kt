@@ -48,6 +48,7 @@ object Backup {
         val all = files.walkTopDown().filter { it.isFile && !it.name.endsWith(".tmp") }.toList()
         val trips = TripStore.all(app).size
         val routes = all.count { it.parentFile?.name == "routes" }
+        val motionFiles = all.count { it.parentFile?.name == "motion" }
         val created = System.currentTimeMillis()
         ZipOutputStream(out.buffered()).use { zip ->
             zip.putNextEntry(ZipEntry("manifest.json"))
@@ -59,6 +60,15 @@ object Backup {
                     .put("version", appVersion)
                     .put("trips", trips)
                     .put("routes", routes)
+                    .put("motionFiles", motionFiles)
+                    .put(
+                        "seriesFormat",
+                        "files/motion/<tripId>.txt rows: " +
+                            "L <wallMs> <leanTenthsDegRightPositive>; " +
+                            "A <wallMs> <altitudeMetresX10> <lat|-> <lng|-> <speedKmhX10> <engineTempC|->; " +
+                            "E <B|A> <wallMs> <peakGX100> <secondsX10> <lat|-> <lng|-> <fromKmh> <toKmh>; " +
+                            "S key=value summary",
+                    )
                     .toString(2).toByteArray(),
             )
             zip.closeEntry()

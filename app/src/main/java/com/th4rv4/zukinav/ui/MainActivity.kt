@@ -81,6 +81,7 @@ class MainActivity : Activity() {
         showTab(reopen ?: Tab.RIDES)
         if (prefs.backupPending) com.th4rv4.zukinav.backup.DriveExportWorker.enqueue(this)
         checkForUpdateIfDue()
+        openJoinFrom(intent)
         openRefillFrom(intent)
         openMaintenanceFrom(intent)
         com.th4rv4.zukinav.maint.MaintNotifier.schedule(this)
@@ -98,6 +99,7 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        openJoinFrom(intent)
         openRefillFrom(intent)
         openMaintenanceFrom(intent)
         if (intent.getBooleanExtra(EXTRA_OPEN_RIDE, false)) showTab(Tab.LIVE)
@@ -108,6 +110,20 @@ class MainActivity : Activity() {
         if (intent?.getBooleanExtra(EXTRA_MAINTENANCE, false) != true) return
         intent.removeExtra(EXTRA_MAINTENANCE)
         showBikeSection(BIKE_SERVICE)
+    }
+
+    /** throttletrail://join?code=XXXXXX invite link: joins that group/Talk code. */
+    private fun openJoinFrom(intent: Intent?) {
+        val code = com.th4rv4.zukinav.talk.TalkCodes.parseDeepLink(intent?.dataString) ?: return
+        TTStore.put(this, "group_code", code)
+        TTStore.put(this, "talk_code", code)
+        window.decorView.post { showGroup() }
+    }
+
+    /** Microphone for Live Talk / helmet voice. Result re-shows the current screen. */
+    fun askMicPermission() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) return
+        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC)
     }
 
     /** From the "Refuelled?" notification: opens that refill's form. */
@@ -377,7 +393,9 @@ class MainActivity : Activity() {
         if (current is TripDetailScreen) backFromTrip()
         else if (current is StopsScreen) showTrip((current as StopsScreen).tripId)
         else if (current is DashTestScreen) showSettingsPage(SettingsScreen.PAGE_TROUBLESHOOTING)
-        else if (current is TalkScreen || current is SpeedoScreen || current is GroupScreen) showTab(Tab.EXPLORE)
+        else if (current is TalkScreen || current is SpeedoScreen || current is GroupScreen ||
+            current is AiScreen || current is HelmetScreen || current is MemoriesScreen ||
+            current is ExpensesScreen) showTab(Tab.EXPLORE)
         else if (current is AboutScreen || current is SettingsPage || current is SetupScreen) showTab(Tab.EXPLORE) else {
             @Suppress("DEPRECATION")
             super.onBackPressed()
@@ -501,6 +519,10 @@ class MainActivity : Activity() {
     fun showTalk() = swapTo(screen("talk") { TalkScreen(this) })
     fun showSpeedo() = swapTo(screen("speedo") { SpeedoScreen(this) })
     fun showSettingsTab() = swapTo(screen("settings") { SettingsScreen(this) })
+    fun showAi() = swapTo(AiScreen(this))
+    fun showHelmet() = swapTo(screen("helmet") { HelmetScreen(this) })
+    fun showMemories() = swapTo(MemoriesScreen(this))
+    fun showExpenses() = swapTo(ExpensesScreen(this))
 
     /** Which part of the Bike tab is open: Thermals, Fuel, Motion or Service. */
     private var bikeSection = BIKE_THERMALS
@@ -1042,6 +1064,7 @@ class MainActivity : Activity() {
         private const val REQ_BACKUP_OPEN = 6
         private const val REQ_WAKE = 7
         private const val REQ_PAPER = 8
+        private const val REQ_MIC = 11
     }
 }
 

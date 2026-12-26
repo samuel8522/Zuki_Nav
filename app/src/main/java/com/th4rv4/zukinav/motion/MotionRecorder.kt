@@ -109,10 +109,16 @@ object MotionRecorder {
         handler?.post { session.end("bike off") }
     }
 
-    /** The ride is over. Main thread. */
-    fun stop() {
+    /** The ride is over. Main thread. [onDone] runs on the motion thread after
+     * the lean/altitude series is flushed to disk — Drive auto-export must wait
+     * for it, or the backup zip can miss the end of the series. */
+    fun stop(onDone: (() -> Unit)? = null) {
         val h = handler
-        if (running) h?.post { session.end("ride over") }
+        if (running && h != null) {
+            h.post { session.end("ride over"); onDone?.invoke() }
+        } else {
+            onDone?.invoke()
+        }
         running = false
         recordingId = null
     }
@@ -208,6 +214,9 @@ object MotionRecorder {
 
         // Results
         private val interval = ArrayList<Pair<Long, Double>>()   // lean samples since the last fix
+        private val leanSampler = LeanSampler()   // throttles stored L points to ~1/s + on >1° change
+        private var baroAltitudeM: Double? = null   // from TYPE_PRESSURE when present
+        private var lastAltMs = 0L
         private val peak = SustainedPeak()
         private var brakeMax = 0.0
         private var accelMax = 0.0
@@ -243,6 +252,9 @@ object MotionRecorder {
                 sm.registerListener(this, rv, SensorManager.SENSOR_DELAY_GAME, h)
                 sm.registerListener(this, gyro, SensorManager.SENSOR_DELAY_GAME, h)
                 acc?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME, h) }
+                sm.getDefaultSensor(Sensor.TYPE_PRESSURE)?.let {
+                    sm.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL, h)
+                }
                 // Android's own linear-acceleration sensor is only the fallback: it hides a long hard braking.
                 linSensor?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME, h) }
                 AppLog.d("Motion", "Started: gyro ${gyro.name}, ${if (acc != null) "accelerometer with gyro-held gravity" else if (linSensor != null) "Android's motion sensor" else "no motion sensor"}")
@@ -339,6 +351,7 @@ object MotionRecorder {
             closeRaw(why)
             c.getSystemService(SensorManager::class.java)?.unregisterListener(this)
             try { c.getSystemService(LocationManager::class.java)?.removeUpdates(gps) } catch (_: Exception) {}
+            commit(SystemClock.elapsedRealtime())   // tail samples: previously dropped, losing the end of the curve
             val mins = (SystemClock.elapsedRealtime() - startMs) / 60_000
             val hz = if (mins > 0) gyroN / (mins * 60.0) else 0.0
             // Sideways pull from the deepest lean that was held, not from a one-off spike.
@@ -367,7 +380,7 @@ object MotionRecorder {
             frame.reset(); lastAccelNs = 0; scannedTo = 0
             gravity.reset(); bridge.clear(); bridgedMs = 0; lastAnyMs = 0
             events.reset(); pending.clear(); lockedAfterS = -1
-            interval.clear(); peak.reset()
+            interval.clear(); peak.reset(); leanSampler.reset(); baroAltitudeM = null; lastAltMs = 0
             brakeMax = 0.0; accelMax = 0.0; brakes = 0; accels = 0; ignoredPushes = 0; bodySkippedS = 0.0
         }
 
@@ -386,6 +399,10 @@ object MotionRecorder {
                     if (gravity.onAccel(e.timestamp, e.values[0].toDouble(), e.values[1].toDouble(), e.values[2].toDouble(), lin)) onPush(lin, e.timestamp)
                 Sensor.TYPE_LINEAR_ACCELERATION ->
                     if (accelSensor == null) onPush(doubleArrayOf(e.values[0].toDouble(), e.values[1].toDouble(), e.values[2].toDouble()), e.timestamp)
+                Sensor.TYPE_PRESSURE ->
+                    baroAltitudeM = SensorManager.getAltitude(
+                        SensorManager.PRESSURE_STANDARD_ATMOSPHERE, e.values[0],
+                    ).toDouble()
             }
         }
 
@@ -510,6 +527,7 @@ object MotionRecorder {
             val dt = if (lastFixMs == 0L) 0.0 else (nowMs - lastFixMs) / 1000.0
             val sinceAny = if (lastAnyMs == 0L) 0.0 else (nowMs - lastAnyMs) / 1000.0
             lastAnyMs = nowMs
+            recordAltitudePoint(loc, nowMs)
             if (raw != null) rawFix(loc, strict)
             if (sane && speedAcc <= EVENT_SPEED_ACC) {
                 runs.add(nowMs, loc.speed.toDouble(), strict)?.let { onRun(it, loc, nowMs) }
@@ -531,7 +549,7 @@ object MotionRecorder {
                 // The phone carries the speed on for a few seconds, so what was measured so far is kept
                 // and checked against GPS at the next good fix. Past that, start again.
                 if (lastFix != null && dt > BRIDGE_S) {
-                    interval.clear(); gyroTurn = 0.0
+                    commit(nowMs, countPeak = false); gyroTurn = 0.0
                     lastFix = null
                 }
                 return
@@ -544,8 +562,7 @@ object MotionRecorder {
             if (prev != null && dt in 0.5..BRIDGE_S) {
                 checkHeading(prev, loc, dt)
             } else {
-                if (prev != null && dt > BRIDGE_S) interval.clear()
-                commit(nowMs)
+                commit(nowMs, countPeak = prev == null || dt <= BRIDGE_S)
             }
             if (raw != null) {
                 rawLine('F', RawRows.forward(rawT(SystemClock.elapsedRealtimeNanos()), frame.learned, frame.ready, 0))
@@ -554,6 +571,30 @@ object MotionRecorder {
             gyroTurn = 0.0
             lastFix = loc; lastFixMs = nowMs; speedMs = speed; speedAtMs = nowMs
             if (frame.ready) bridge.anchor(nowMs, speed) else bridge.clear()
+        }
+
+        /**
+         * One timestamped altitude point per GPS fix (~1 Hz), stored as
+         * `A <wallMs> <altitudeM×10> <lat|-> <lng|-> <speedKmh×10> <engineTempC|->`.
+         * Altitude is GPS altitude, or barometer altitude when GPS has none.
+         * Lat/lng are kept only when Record Route is on (same rule as events).
+         * Together with the `L` lean points this is the per-trip series the
+         * Drive backup zip carries in files/motion/<tripId>.txt.
+         */
+        private fun recordAltitudePoint(loc: Location, nowMs: Long) {
+            if (nowMs - lastAltMs < 900) return
+            val alt = when {
+                loc.hasAltitude() -> loc.altitude
+                else -> baroAltitudeM
+            } ?: return
+            if (loc.hasAccuracy() && loc.accuracy > 50f && loc.hasAltitude()) return
+            lastAltMs = nowMs
+            val c = ctx
+            val place = if (c != null && Prefs(c).recordRoute) "${loc.latitude} ${loc.longitude}" else "- -"
+            val speedTenths = if (loc.hasSpeed()) (loc.speed * 36).toInt() else 0
+            val temp = DashService.liveBike?.engineTempC?.toString() ?: "-"
+            out += "A ${Clock.now()} ${(alt * 10).toInt()} $place $speedTenths $temp"
+            flush()
         }
 
         /** The dash's own speed: kept for checking hard stops, taught to the speedometer scale, and saved with the raw readings. */
@@ -636,8 +677,9 @@ object MotionRecorder {
             val nowMs = SystemClock.elapsedRealtime()
             val canCheck = prev.hasBearing() && loc.hasBearing() && loc.speed * 3.6 >= 20 && prev.speed * 3.6 >= 20
             if (!canCheck) {
-                // Over a gap there's nothing to vouch for the turning, so it isn't counted.
-                if (dt > 3.0) interval.clear() else commit(nowMs)
+                // Over a gap there's nothing to vouch for the turning: keep the
+                // curve points for the graph, but don't count them toward peak.
+                commit(nowMs, countPeak = dt <= 3.0)
                 return
             }
             val gpsYaw = MotionMath.gpsYawRate(prev.bearing.toDouble(), loc.bearing.toDouble(), dt)
@@ -646,7 +688,9 @@ object MotionRecorder {
             if (raw != null) rawLine('Y', RawRows.heading(rawT(SystemClock.elapsedRealtimeNanos()), gpsYaw, gyroYaw, offDeg))
             if (offDeg > 12) {
                 bodySkippedS += dt
-                interval.clear()
+                // Body movement: not counted toward peak, but the lean curve
+                // is still stored so graphs don't collapse to a single point.
+                commit(nowMs, countPeak = false)
                 peak.clearWindow()
                 return
             }
@@ -655,17 +699,27 @@ object MotionRecorder {
             commit(nowMs)
         }
 
-        private fun commit(nowMs: Long) {
+        /**
+         * Stores the lean curve from the samples since the last fix: about one
+         * `L` point per second plus extra points on >1° changes (see
+         * [LeanSampler]), each with its own sample time. Previously the whole
+         * interval collapsed to a single strongest point, so a ride's graph
+         * could show just one lean point. Peak counting is unchanged and can
+         * be withheld ([countPeak] false) for intervals GPS couldn't vouch for.
+         */
+        private fun commit(nowMs: Long, countPeak: Boolean = true) {
             if (interval.isEmpty()) return
-            var strongest = 0.0
+            val wallNow = Clock.now()
             for ((at, turning) in interval) {
                 val lean = frame.checkedLean(at, turning)
-                peak.add(at, lean)
-                if (abs(lean) > abs(strongest)) strongest = lean
+                if (countPeak) peak.add(at, lean)
+                if (leanSampler.offer(at, lean)) {
+                    // Sample wall time, not commit time: at is elapsed-realtime ms.
+                    out += "L ${wallNow - (nowMs - at)} ${(lean * 10).toInt()}"
+                }
             }
-            out += "L ${Clock.now()} ${(strongest * 10).toInt()}"
             interval.clear()
-            if (out.size >= 30) flush()
+            flush()   // every interval, so a backup/Drive export mid-ride has the curve so far
         }
 
         /** Looks through the pushes GPS now has headings for. */
