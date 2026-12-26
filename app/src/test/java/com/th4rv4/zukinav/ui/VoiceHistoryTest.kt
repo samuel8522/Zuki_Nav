@@ -31,7 +31,7 @@ class VoiceHistoryTest {
             assertEquals(5, VoiceHistory.prune(dir, 50))
             val left = dir.listFiles()!!.map { VoiceHistory.clipTs(it.name) }.sorted()
             assertEquals(50, left.size)
-            assertEquals(1700000000000L, left.first())
+            assertEquals(1700000000005L, left.first())
             assertEquals(1700000000054L, left.last())
         } finally { dir.deleteRecursively() }
     }
