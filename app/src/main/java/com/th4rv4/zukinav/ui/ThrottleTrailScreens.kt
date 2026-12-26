@@ -162,6 +162,7 @@ class ExploreScreen(host: MainActivity) : Screen(host) {
                 tile(host, R.drawable.ic_globe, "AI") { host.showAi() },
                 tile(host, R.drawable.ic_sec_gauge, "Helmet Voice") { host.showHelmet() },
                 tile(host, R.drawable.ic_heart, "Music") { showMusic(host) },
+                tile(host, R.drawable.ic_sec_wrench, "Help") { host.showHelp() },
             ),
             if (plan.isNotBlank()) host.ui.card(
                 host.ui.sectionLabel("PLANNED TRIP"),

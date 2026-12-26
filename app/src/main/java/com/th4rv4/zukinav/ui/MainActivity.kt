@@ -731,6 +731,7 @@ class MainActivity : Activity() {
     fun showSpeedo() = swapTo(screen("speedo") { SpeedoScreen(this) })
     fun showSettingsTab() = swapTo(screen("settings") { SettingsScreen(this) })
     fun showAi() = swapTo(AiScreen(this))
+    fun showHelp() = swapTo(screen("help") { HelpScreen(this) })
     fun showHelmet() = swapTo(screen("helmet") { HelmetScreen(this) })
     fun showMemories() = swapTo(MemoriesScreen(this))
     fun showExpenses() = swapTo(ExpensesScreen(this))
