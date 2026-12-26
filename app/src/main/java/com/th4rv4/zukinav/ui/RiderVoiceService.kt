@@ -101,8 +101,8 @@ class RiderVoiceService : Service() {
             session = MediaSession(this, "StormTrail PTT").apply {
                 setCallback(object : MediaSession.Callback() {
                     @Suppress("DEPRECATION")
-                    override fun onMediaButtonEvent(mediaButtonIntent: Intent?): Boolean {
-                        val ev = mediaButtonIntent?.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT)
+                    override fun onMediaButtonEvent(mediaButtonIntent: Intent): Boolean {
+                        val ev = mediaButtonIntent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT)
                             ?: return false
                         when (ev.keyCode) {
                             KeyEvent.KEYCODE_HEADSETHOOK,
