@@ -57,6 +57,8 @@ details{margin-top:12px}summary{cursor:pointer;font-weight:700;padding:12px 4px;
   <div class="row"><button id="shareBtn">Invite / share</button><button id="copyBtn">Copy code</button><button id="leaveBtn" class="danger">Leave</button></div>
   <div id="floor">Floor free</div>
   <div id="kpi" class="small">KPI setup — · floor — (targets 1000ms / 150ms)</div>
+  <div class="row" style="margin-top:8px"><button id="loopbackBtn">Loopback test (floor + audio)</button></div>
+  <div id="loopback" class="small"></div>
   <div id="codec" class="small">Codec Opus mono 32kbps DTX/FEC ptime 20ms · jitter 20-60ms · AMR-WB/EVS IMS only (disabled) · net online</div>
   <h2>Riders (<span id="count">1</span>/12) <span class="badge">tap rider = private call</span></h2><div id="roster"></div>
   <button id="ptt">HOLD TO TALK</button>
@@ -579,6 +581,45 @@ function broadcastGroup(kind){const text=$("groupText").value.trim();if(!text)re
   const m={t:"group",kind,text};send(m);
   send({t:"data",kind:"status",text:(kind==="hazard"?"⚠ Hazard: ":"■ Stop: ")+text});
   addGroupItem(Object.assign({name:myName,ts:Date.now()},m));$("groupText").value="";}
+/* Floor-signaling + audio loopback test hook: two local peer connections,
+   Opus profile applied, measures offer/answer + datachannel floor-packet
+   round trip and reads negotiated codec from getStats. No channel needed. */
+async function loopbackTest(){
+  const out=$("loopback");const t0=Date.now();
+  const say=t=>{if(out)out.textContent=t;return t;};
+  say("Loopback: running…");
+  try{
+    const a=new RTCPeerConnection(),b=new RTCPeerConnection();
+    a.onicecandidate=e=>{if(e.candidate)b.addIceCandidate(e.candidate).catch(()=>{});};
+    b.onicecandidate=e=>{if(e.candidate)a.addIceCandidate(e.candidate).catch(()=>{});};
+    const dc=a.createDataChannel("floor");let dcMs=null;
+    const dcDone=new Promise(res=>{b.ondatachannel=e=>{
+      e.channel.onmessage=ev=>{if(ev.data==="floor-request")e.channel.send("floor-grant");};};
+      dc.onopen=()=>{const s=Date.now();dc.send("floor-request");
+        dc.onmessage=ev=>{if(ev.data==="floor-grant"){dcMs=Date.now()-s;res();}};};
+      setTimeout(res,3000);});
+    let stream=null;
+    try{stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:{ideal:1}},video:false});
+      stream.getAudioTracks().forEach(t=>{t.enabled=false;a.addTrack(t,stream);});}catch(e){}
+    preferOpus(a);
+    const offer=await a.createOffer({offerToReceiveAudio:true});
+    await a.setLocalDescription({type:offer.type,sdp:mungeOpusSdp(offer.sdp)});
+    await b.setRemoteDescription(a.localDescription);
+    const ans=await b.createAnswer();
+    await b.setLocalDescription({type:ans.type,sdp:mungeOpusSdp(ans.sdp)});
+    await a.setRemoteDescription(b.localDescription);
+    const setupMs=Date.now()-t0;
+    await dcDone;
+    let codec="unknown";
+    try{const st=await a.getStats();
+      st.forEach(r=>{if(r.type==="codec"&&r.mimeType)codec=r.mimeType;});}catch(e){}
+    if(stream)stream.getTracks().forEach(t=>t.stop());
+    a.close();b.close();
+    return say("Loopback OK · setup "+setupMs+"ms/1000ms · floor packet "+
+      (dcMs==null?"—":dcMs+"ms")+"/150ms · codec "+codec+
+      " · Opus mono 32kbps DTX/FEC ptime 20ms");
+  }catch(e){return say("Loopback failed: "+(e&&e.message||e));}}
+$("loopbackBtn").onclick=()=>loopbackTest();
 window.addEventListener("online",()=>{if(!joined)return;connectMqtt();restartAllIce();sendHello();});
 document.addEventListener("visibilitychange",()=>{if(!document.hidden&&joined){sendHello();connectMqtt();}});
 if(window.AndroidTalk||(CONFIG&&CONFIG.code))prewarmStandby();
@@ -604,5 +645,6 @@ window.TTTalk={join,leave,normalizeCode,genCode,myId:()=>myId,code:()=>code,vers
     return true;},
   kpi:()=>Object.assign({},kpi),
   codec:()=>Object.assign({},CODEC),
+  loopback:()=>loopbackTest(),
   joined:()=>joined};
 </script></body></html>

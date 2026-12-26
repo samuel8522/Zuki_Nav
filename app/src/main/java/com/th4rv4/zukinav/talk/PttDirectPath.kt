@@ -33,4 +33,28 @@ object PttDirectPath {
     fun keyUp(action: () -> Unit) {
         listener.execute(action)
     }
+
+    /**
+     * Exact JNI boundary from the roadmap: hardware PTT key-down calls
+     * nativeSendFloorRequest directly on this high-priority listener
+     * thread, bypassing any coroutine dispatcher. The external method is
+     * declared for the future PJSIP JNI module (SipEngine) but is never
+     * invoked while [SipPjsipScaffold.enabled] is false — no native lib
+     * is bundled, so calling it would crash. Today [action] (the WebRTC
+     * floor request) runs on the same thread instead.
+     */
+    @JvmStatic
+    external fun nativeSendFloorRequest()
+
+    /** KeyEvent/hardware PTT entry: direct floor request, no dispatcher. */
+    fun hardwareKeyDown(action: () -> Unit) {
+        lastKeyDownAtMs = System.currentTimeMillis()
+        listener.execute {
+            if (SipPjsipScaffold.enabled) nativeSendFloorRequest() else action()
+        }
+    }
+
+    fun hardwareKeyUp(action: () -> Unit) {
+        listener.execute(action)
+    }
 }

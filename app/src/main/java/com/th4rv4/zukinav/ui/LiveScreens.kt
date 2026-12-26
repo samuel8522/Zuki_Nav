@@ -275,7 +275,7 @@ class LiveWeb(
                 )
             }
         }
-        if (down) PttDirectPath.keyDown(action) else PttDirectPath.keyUp(action)
+        if (down) PttDirectPath.hardwareKeyDown(action) else PttDirectPath.hardwareKeyUp(action)
     }
     fun preset(text: String, emergency: Boolean = false) {
         if (loaded) webView.evaluateJavascript(
