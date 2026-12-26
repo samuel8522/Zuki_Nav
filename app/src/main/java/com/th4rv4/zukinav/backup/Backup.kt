@@ -25,10 +25,55 @@ import java.util.zip.ZipOutputStream
 object Backup {
 
     const val FORMAT = 1
-    /** "ZukiNav-2026-11-15_21-14.zip": the date and time it was made. */
+    /** Max backup files kept in the chosen folder; oldest are deleted FIFO beyond this. */
+    const val MAX_BACKUP_FILES = 50
+
+    /** Only files this app created: ZukiNav-<date>_<time>.zip (old minute names included). */
+    val BACKUP_NAME = Regex("""^ZukiNav-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}(-\d{2})?(-\d+)?\.zip$""")
+
+    /** "ZukiNav-2026-11-15_21-14-05.zip": date+time to the second, so exports never overwrite. */
     fun fileName(at: Long): String = "ZukiNav-" + java.time.Instant.ofEpochMilli(at)
         .atZone(java.time.ZoneId.systemDefault())
-        .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm", java.util.Locale.US)) + ".zip"
+        .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss", java.util.Locale.US)) + ".zip"
+
+    /** First unused variant of [base] given existing [names]: base, then -2, -3, ... Never reuses a name. */
+    fun uniqueName(base: String, names: Set<String>): String {
+        if (base !in names) return base
+        val stem = base.removeSuffix(".zip")
+        var n = 2
+        while ("$stem-$n.zip" in names) n++
+        return "$stem-$n.zip"
+    }
+
+    data class FolderFile(val documentId: String, val name: String, val lastModified: Long)
+
+    /**
+     * FIFO prune selection: among app backup files only, keep the newest
+     * [keep] (by name timestamp, then last-modified), return the oldest
+     * excess for deletion. Non-matching files are never selected, and
+     * [protectId] (the just-written file) is never selected.
+     */
+    fun filesToPrune(files: List<FolderFile>, keep: Int = MAX_BACKUP_FILES, protectId: String? = null): List<FolderFile> {
+        val backups = files.filter { BACKUP_NAME.matches(it.name) }
+            .sortedWith(Comparator { a, b ->
+                val ka = timestampKey(a.name); val kb = timestampKey(b.name)
+                var c = 0
+                for (i in ka.indices) { c = ka[i].compareTo(kb[i]); if (c != 0) break }
+                if (c == 0) c = a.lastModified.compareTo(b.lastModified)
+                if (c == 0) c = a.documentId.compareTo(b.documentId)
+                c
+            })
+        val excess = backups.size - keep
+        if (excess <= 0) return emptyList()
+        return backups.take(excess).filter { it.documentId != protectId }
+    }
+
+    /** Sortable [yyyy,MM,dd,HH,mm,ss,suffix] from a backup name; missing seconds = 0. */
+    private fun timestampKey(name: String): List<Int> {
+        val parts = name.removePrefix("ZukiNav-").removeSuffix(".zip")
+            .split("-", "_").mapNotNull { it.toIntOrNull() }
+        return parts + List(maxOf(0, 7 - parts.size)) { 0 }
+    }
 
     data class Info(val createdAt: Long, val appVersion: String, val trips: Int, val routes: Int, val bytes: Long)
 
@@ -178,10 +223,12 @@ object Backup {
     }
 
     /**
-     * Backs up into the rider's chosen folder as a new file named with the
-     * date and time, then deletes the previous one, so the folder only ever
-     * holds the latest backup. False if there is no folder or it can't be
-     * written; the previous backup is then left as it was.
+     * Backs up into the rider's chosen folder as a NEW timestamped file.
+     * Existing backups are never overwritten or replaced. After a successful
+     * write, only app backup files (ZukiNav-<date>_<time>.zip) beyond the
+     * newest [MAX_BACKUP_FILES] are deleted, oldest first (FIFO); every
+     * other file in the folder is left untouched. False if there is no
+     * folder or it can't be written; existing backups are then left as-is.
      */
     fun toSavedFolder(ctx: Context): Boolean {
         val prefs = Prefs(ctx)
@@ -191,7 +238,8 @@ object Backup {
             val parent = android.provider.DocumentsContract.buildDocumentUriUsingTree(
                 tree, android.provider.DocumentsContract.getTreeDocumentId(tree),
             )
-            val name = fileName(System.currentTimeMillis())
+            val existing = listFolderFiles(ctx, tree)
+            val name = uniqueName(fileName(System.currentTimeMillis()), existing.map { it.name }.toSet())
             val doc = android.provider.DocumentsContract.createDocument(resolver, parent, "application/zip", name) ?: return false
             val info = try {
                 (resolver.openOutputStream(doc, "wt") ?: throw IllegalStateException("No output")).use { write(ctx, it) }
@@ -199,21 +247,15 @@ object Backup {
                 try { android.provider.DocumentsContract.deleteDocument(resolver, doc) } catch (_: Exception) {}
                 throw e
             }
-            // The new one is safely written: remove the old one.
-            val old = prefs.backupUri?.let { Uri.parse(it) }
-            if (old != null && old != doc) {
-                try {
-                    android.provider.DocumentsContract.deleteDocument(resolver, old)
-                } catch (e: Exception) {
-                    AppLog.d("Backup", "Could not delete the previous backup: $e")
-                }
-            }
+            // New backup safely written. FIFO: keep newest 50 app backups.
+            val pruned = pruneOldBackups(ctx, tree, protect = doc)
             prefs.backupUri = doc.toString()
             prefs.backupLastAt = info.createdAt
             prefs.backupLastSize = info.bytes
             prefs.backupPending = false
-            prefs.backupStatus = "Exported $name (${info.trips} trips)"
-            AppLog.d("Backup", "Backed up ${info.trips} trips to $name")
+            prefs.backupStatus = "Exported $name (${info.trips} trips)" +
+                if (pruned > 0) "; removed $pruned oldest backup(s), keeping $MAX_BACKUP_FILES" else ""
+            AppLog.d("Backup", "Backed up ${info.trips} trips to $name; pruned $pruned old backup(s)")
             true
         } catch (e: Exception) {
             AppLog.d("Backup", "Could not back up: $e")
@@ -221,6 +263,47 @@ object Backup {
             prefs.backupStatus = "Export pending - will retry: ${e.message ?: e.javaClass.simpleName}"
             false
         }
+    }
+
+    /** Direct children of the chosen folder (id, name, last-modified). Empty on any failure. */
+    private fun listFolderFiles(ctx: Context, tree: Uri): List<FolderFile> = try {
+        val children = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(
+            tree, android.provider.DocumentsContract.getTreeDocumentId(tree),
+        )
+        val cols = arrayOf(
+            android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+        )
+        val out = mutableListOf<FolderFile>()
+        ctx.contentResolver.query(children, cols, null, null, null)?.use { c ->
+            while (c.moveToNext()) {
+                val id = c.getString(0) ?: continue
+                val name = c.getString(1) ?: continue
+                out += FolderFile(id, name, if (c.isNull(2)) 0L else c.getLong(2))
+            }
+        }
+        out
+    } catch (e: Exception) {
+        AppLog.d("Backup", "Could not list backup folder: $e")
+        emptyList()
+    }
+
+    /** Deletes oldest app backups beyond [MAX_BACKUP_FILES]. Returns how many were deleted. */
+    private fun pruneOldBackups(ctx: Context, tree: Uri, protect: Uri): Int {
+        val protectId = try {
+            android.provider.DocumentsContract.getDocumentId(protect)
+        } catch (_: Exception) { null }
+        var deleted = 0
+        for (f in filesToPrune(listFolderFiles(ctx, tree), protectId = protectId)) {
+            try {
+                val uri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, f.documentId)
+                if (android.provider.DocumentsContract.deleteDocument(ctx.contentResolver, uri)) deleted++
+            } catch (e: Exception) {
+                AppLog.d("Backup", "Could not delete old backup ${f.name}: $e")
+            }
+        }
+        return deleted
     }
 
     /** The name of the folder or file at [uri], for showing in Settings. */

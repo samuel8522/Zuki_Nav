@@ -707,8 +707,9 @@ class SettingsScreen(host: MainActivity) : Screen(host) {
                 ui.button("Export now", Ui.Btn.PRIMARY, 50) { if (prefs.backupFolder == null) choose(thenBackUp = true) else backUp() },
                 ui.button("Restore From Backup", Ui.Btn.SECONDARY, 50) { restore() },
                 ui.text(
-                    "Each backup is named with its date and time, like ZukiNav-2026-11-15_21-14.zip, and replaces the " +
-                        "previous one, so the folder only ever holds the latest. In a backup: trips and their route maps, " +
+                    "Each export creates a new file named with its date and time, like ZukiNav-2026-11-15_21-14-05.zip; " +
+                        "existing backups are never overwritten. The newest 50 backups are kept and older ones are removed " +
+                        "automatically, oldest first. In a backup: trips and their route maps, " +
                         "fuel, reminders, your avatar and settings, including your saved bike. Pick a Google Drive folder to keep it " +
                         "safe if you lose the phone.",
                     12f, Palette.MUTED,
