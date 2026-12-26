@@ -157,7 +157,7 @@ function connectMqtt(){if(!joined||connecting||(ws&&(ws.readyState===0||ws.ready
         if(p.body[1]!==0){try{ws.close();}catch(e){}continue;}
         connecting=false;reconnectMs=1000;mqttSubscribe(topic);
         setStatus("Live on <b>"+esc(code)+"</b> · "+(brokerIdx%BROKERS.length===0?"primary":"backup")+" signaling · encrypted · voice peer-to-peer");
-        sendHello();restartAllIce();
+        sendHello();send({t:"group",action:"affiliate",affiliated:true});restartAllIce();
         clearInterval(pingTimer);pingTimer=setInterval(()=>{if(ws&&ws.readyState===1)ws.send(new Uint8Array([0xC0,0]));},25000);
       }else if(p.type===3){
         const tlen=(p.body[0]<<8)|p.body[1];
@@ -266,7 +266,7 @@ async function handleMsg(m){if(!m||m.from===myId)return;
       if(p.pc.signalingState!=="stable"){try{await p.pc.setLocalDescription({type:"rollback"});}catch(e){}}
       await p.pc.setRemoteDescription({type:"offer",sdp:m.sdp});await flushIce(p);
       const ans=await p.pc.createAnswer();await p.pc.setLocalDescription(ans);
-      send({t:"answer",to:m.from,sdp:ans.sdp});
+      send({t:"answer",to:m.from,privateTo:m.from,sdp:ans.sdp});
     }catch(e){console.warn("offer",e);}
   }else if(m.t==="answer"&&m.sdp){
     const p=peers.get(m.from);if(p&&p.pc&&p.pc.signalingState==="have-local-offer"){
@@ -292,7 +292,7 @@ function ensurePc(id){const p=peers.get(id)||upsertPeer({from:id},Date.now());
   else{const tr=pc.addTransceiver("audio",{direction:"recvonly"});tr.sender._audio=true;}
   if(videoStream)videoStream.getVideoTracks().forEach(t=>pc.addTrack(t,videoStream));
   pc.onnegotiationneeded=async()=>{if(myId<id&&joined)await offerTo(id,false);};
-  pc.onicecandidate=e=>{if(e.candidate)send({t:"ice",to:id,cand:e.candidate.toJSON?e.candidate.toJSON():e.candidate});};
+  pc.onicecandidate=e=>{if(e.candidate)send({t:"ice",to:id,privateTo:id,cand:e.candidate.toJSON?e.candidate.toJSON():e.candidate});};
   pc.ontrack=e=>{
     if(e.track.kind==="video"){let v=p.video;
       if(!v){v=document.createElement("video");v.autoplay=true;v.playsInline=true;v.muted=true;
@@ -311,7 +311,7 @@ async function flushIce(p){const q=p.iceQueue.splice(0);
 async function offerTo(id,restart){const p=ensurePc(id);
   if(p.pc.signalingState!=="stable"&&!restart)return;
   try{const offer=await p.pc.createOffer(restart?{iceRestart:true}:{offerToReceiveAudio:true,offerToReceiveVideo:true});
-    await p.pc.setLocalDescription(offer);send({t:"offer",to:id,sdp:offer.sdp});}catch(e){console.warn("offerTo",e);}}
+    await p.pc.setLocalDescription(offer);send({t:"offer",to:id,privateTo:id,sdp:offer.sdp});}catch(e){console.warn("offerTo",e);}}
 function restartAllIce(){for(const id of peers.keys())if(myId<id)offerTo(id,true);}
 function removePeer(id){const p=peers.get(id);if(!p)return;
   try{if(p.pc)p.pc.close();}catch(e){}
@@ -451,6 +451,7 @@ $("stopBtn").onclick=()=>broadcastGroup("stop");
 $("hazardBtn").onclick=()=>broadcastGroup("hazard");
 function broadcastGroup(kind){const text=$("groupText").value.trim();if(!text)return;
   const m={t:"group",kind,text};send(m);
+  send({t:"data",kind:"status",text:(kind==="hazard"?"⚠ Hazard: ":"■ Stop: ")+text});
   addGroupItem(Object.assign({name:myName,ts:Date.now()},m));$("groupText").value="";}
 window.addEventListener("online",()=>{if(!joined)return;connectMqtt();restartAllIce();sendHello();});
 document.addEventListener("visibilitychange",()=>{if(!document.hidden&&joined){sendHello();connectMqtt();}});
