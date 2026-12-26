@@ -55,6 +55,12 @@ claim FRMCS/MCPTT certification or IMS/PC5 operation.
   switch-to-PC5 point on a provisioned device and the LAN/offline
   fallback point here. JNI boundary: `SipEngine.onSignalStateChanged`
   / `switchToProSePc5`.
+- Direct-mode config (`ProSeDirectConfig`): provisioned L2 group ID /
+  multicast IPv6 fields exist but stay null — no operator profile, and
+  none are invented. The LAN equivalent derives both deterministically
+  from the channel-code hash (`derived-<hash>`, `ff02::<hash>` link-local
+  multicast) so all riders on one code share the same local floor-
+  arbitration group. JNI boundary: `SipEngine.bindProSeDirectMode`.
 - Not possible here: ProSe PC5 sidelink, IMS PDN binding switch,
   TS 24.379 off-network call control on sidelink. Bluetooth in this app
   is the helmet headset audio link, not phone-to-phone mesh.

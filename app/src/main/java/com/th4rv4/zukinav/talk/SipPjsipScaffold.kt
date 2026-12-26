@@ -68,4 +68,11 @@ interface SipEngine {
      */
     fun onSignalStateChanged(state: SignalState, signalLevel: Int)
     fun switchToProSePc5()
+    /**
+     * Bind the ProSe PC5 direct-mode state machine to its L2 group /
+     * multicast IPv6 config. Consumer builds pass the derived LAN
+     * equivalent (ProSeDirect.configFor); provisioned ids only ever come
+     * from an operator profile, never invented in-app.
+     */
+    fun bindProSeDirectMode(config: ProSeDirectConfig)
 }

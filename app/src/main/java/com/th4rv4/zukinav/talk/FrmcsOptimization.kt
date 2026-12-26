@@ -171,6 +171,41 @@ object SignalStateMachine {
     }
 }
 
+/**
+ * ProSe PC5 direct-mode configuration (roadmap 3). Real PC5 needs
+ * pre-provisioned L2 group IDs from the network/operator; none exist for
+ * this app, so [provisionedL2GroupId] stays null and is never invented.
+ * For the consumer LAN equivalent, a group id and a link-local multicast
+ * IPv6 address are deterministically derived from the channel code hash,
+ * so every rider on the same code computes the same LAN multicast group
+ * for local floor arbitration. Derived != provisioned, and no PC5
+ * sidelink transmission is claimed.
+ */
+data class ProSeDirectConfig(
+    val provisionedL2GroupId: String? = null,
+    val provisionedMulticastIpv6: String? = null,
+    val derivedL2GroupId: String,
+    val derivedMulticastIpv6: String,
+) {
+    val l2GroupId: String get() = provisionedL2GroupId ?: derivedL2GroupId
+    val multicastIpv6: String get() = provisionedMulticastIpv6 ?: derivedMulticastIpv6
+    val isProvisioned: Boolean get() = provisionedL2GroupId != null
+}
+
+object ProSeDirect {
+    fun configFor(code: String): ProSeDirectConfig {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest("tt-prose-direct-v1:${TalkCodes.normalize(code)}".toByteArray(Charsets.UTF_8))
+        val hex = digest.joinToString("") { "%02x".format(it) }
+        // Derived group id: clearly labelled, not an operator-provisioned id.
+        val groupId = "derived-" + hex.take(12)
+        // ff02::/16 link-local multicast, last 32 bits from the hash.
+        val tail = hex.takeLast(8)
+        val ipv6 = "ff02::${tail.substring(0, 4)}:${tail.substring(4, 8)}"
+        return ProSeDirectConfig(derivedL2GroupId = groupId, derivedMulticastIpv6 = ipv6)
+    }
+}
+
 /** Network modes the fallback monitor can report to Talk. */
 enum class TalkNetworkMode { ONLINE, LAN_ONLY, OFFLINE }
 

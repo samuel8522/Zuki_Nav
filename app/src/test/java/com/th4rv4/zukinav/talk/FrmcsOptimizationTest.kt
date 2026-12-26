@@ -77,6 +77,17 @@ class FrmcsOptimizationTest {
         )
     }
 
+    @Test fun proseDirectDerivedNotProvisioned() {
+        val a = ProSeDirect.configFor("ABC123")
+        val b = ProSeDirect.configFor("abc123")
+        assertEquals(a, b) // same code -> same LAN multicast group
+        assertFalse(a.isProvisioned)
+        assertEquals(null, a.provisionedL2GroupId)
+        assertTrue(a.derivedL2GroupId.startsWith("derived-"))
+        assertTrue(a.derivedMulticastIpv6.startsWith("ff02::"))
+        assertFalse(a.derivedL2GroupId.contains("ABC123"))
+    }
+
     @Test fun kpiSummaryAndTargets() {
         val k = TalkKpi(joinToLiveMs = 640, pttToFloorMs = 90, floorRetries = 1)
         assertEquals(true, k.setupWithinTarget())
