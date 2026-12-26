@@ -56,6 +56,7 @@ details{margin-top:12px}summary{cursor:pointer;font-weight:700;padding:12px 4px;
 <div class="card hidden" id="talkCard">
   <div class="row"><button id="shareBtn">Invite / share</button><button id="copyBtn">Copy code</button><button id="leaveBtn" class="danger">Leave</button></div>
   <div id="floor">Floor free</div>
+  <div id="kpi" class="small">KPI setup — · floor — (targets 1000ms / 150ms)</div>
   <h2>Riders (<span id="count">1</span>/12) <span class="badge">tap rider = private call</span></h2><div id="roster"></div>
   <button id="ptt">HOLD TO TALK</button>
   <div class="row" style="margin-top:10px">
@@ -103,6 +104,14 @@ let code="",myName="Rider",role="rider",priority=0,mode="talk",joined=false,ws=n
 let pingTimer=null,helloTimer=null,expireTimer=null,reconnectTimer=null,connecting=false,topic="";
 let key=null,localStream=null,videoStream=null,videoOn=false,pttHeld=false,openMic=false,muted=false;
 let privateTo=null,floorHolder=null,floorPriority=0,floorQueue=[],floorTimer=null,emergencyUntil=0;
+/* FRMCS optimization KPIs (consumer equivalents, see docs/FRMCS-OPTIMIZATION.md):
+   setup target <1000ms, floor grant target <150ms, T100/T101 retry 40/50ms. */
+const kpi={joinStart:0,liveMs:null,pttDownAt:0,floorMs:null,retries:0,mode:"online"};
+let floorRetryTimer=null,floorRetryAttempt=0,lastFloorSend=null;
+function renderKpi(){const el=$("kpi");if(!el)return;
+  el.textContent="KPI setup "+(kpi.liveMs==null?"—":kpi.liveMs+"ms")+"/1000ms · floor "+
+    (kpi.floorMs==null?"—":kpi.floorMs+"ms")+"/150ms · retries "+kpi.retries+" · "+kpi.mode;
+  if(window.AndroidTalk&&AndroidTalk.onKpi)try{AndroidTalk.onKpi(el.textContent);}catch(e){}}
 const peers=new Map(),groupItems=[],dataItems=[],seenMids=new Set();
 function normalizeCode(s){return String(s||"").toUpperCase().replace(/[^A-Z0-9]/g,"").slice(0,8);}
 function validCode(s){return /^[A-Z0-9]{4,8}$/.test(s);}
@@ -159,6 +168,7 @@ function connectMqtt(){if(!joined||connecting||(ws&&(ws.readyState===0||ws.ready
       if(p.type===2){
         if(p.body[1]!==0){try{ws.close();}catch(e){}continue;}
         connecting=false;reconnectMs=1000;mqttSubscribe(topic);
+        if(kpi.joinStart&&kpi.liveMs==null){kpi.liveMs=Date.now()-kpi.joinStart;renderKpi();}
         setStatus("Live on <b>"+esc(code)+"</b> · "+(brokerIdx%BROKERS.length===0?"primary":"backup")+" signaling · encrypted · voice peer-to-peer");
         sendHello();send({t:"group",action:"affiliate",affiliated:true});restartAllIce();
         clearInterval(pingTimer);pingTimer=setInterval(()=>{if(ws&&ws.readyState===1)ws.send(new Uint8Array([0xC0,0]));},25000);
@@ -199,20 +209,38 @@ function setFloor(holder,prio,queue){floorHolder=holder;floorPriority=prio||0;
     if(floorMine()&&!openMic){pttHeld=false;releaseFloor();setStatus("Floor released (30s limit). Hold again to talk.");}
   },30000);
   floorLabel();applyMic();}
+/* Compact floor packet (RTCP APP PT=204 equivalent, short keys) sent
+   immediately, then T100/T101-style retransmission at 40/50/90/160ms
+   until the floor settles. Extra "f" field: older peers ignore it. */
+function sendFloor(action,holder,queue){
+  const short={request:"r",grant:"g",release:"x"}[action]||action;
+  const msg={t:"floor",action,holder,queue,
+    f:{pt:204,a:short,h:holder,p:priority,q:queue}};
+  lastFloorSend=msg;send(msg);
+  clearTimeout(floorRetryTimer);floorRetryAttempt=0;
+  const retry=()=>{if(!joined||floorRetryAttempt>=4)return;
+    const settled=action==="grant"?floorMine():
+      action==="release"?!floorMine():floorMine()||!pttHeld;
+    if(settled)return;
+    floorRetryAttempt++;kpi.retries++;renderKpi();send(lastFloorSend);
+    floorRetryTimer=setTimeout(retry,[40,50,90,160][floorRetryAttempt]||160);};
+  floorRetryTimer=setTimeout(retry,40);}
 function requestFloor(){
+  if(kpi.pttDownAt&&!floorMine()){/* measured at grant below */}
   if(floorMine())return true;
   if(!floorHolder||priority>floorPriority||Date.now()<emergencyUntil&&priority===2){
     setFloor(myId,priority,floorQueue.filter(id=>id!==myId));
-    send({t:"floor",action:"grant",holder:myId,queue:floorQueue});chime(true);return true;}
+    if(kpi.pttDownAt){kpi.floorMs=Date.now()-kpi.pttDownAt;renderKpi();}
+    sendFloor("grant",myId,floorQueue);chime(true);return true;}
   if(!floorQueue.includes(myId))floorQueue.push(myId);
-  send({t:"floor",action:"request",holder:floorHolder,queue:floorQueue});
+  sendFloor("request",floorHolder,floorQueue);
   floorLabel();applyMic();return false;}
 function releaseFloor(){
   if(!floorMine()){floorQueue=floorQueue.filter(id=>id!==myId);return;}
   const next=floorQueue.find(id=>id===myId||peers.has(id));
   const rest=floorQueue.filter(id=>id!==next);
   setFloor(next||null,next?(next===myId?priority:(peers.get(next)?.priority||0)):0,rest);
-  send({t:"floor",action:next?"grant":"release",holder:next||null,queue:rest});
+  sendFloor(next?"grant":"release",next||null,rest);
   chime(false);}
 function applyMic(){
   const on=talkingNow();
@@ -247,7 +275,8 @@ async function handleMsg(m){if(!m||m.from===myId)return;
         send({t:"floor",action:"grant",holder:m.from,queue:floorQueue});}
       else floorQueue=[...new Set([...floorQueue,...q])].filter(id=>id!==floorHolder);
     }else if(m.action==="grant"||m.action==="release"){
-      if(m.holder===myId&&(pttHeld||openMic)){setFloor(myId,priority,m.queue);chime(true);}
+      if(m.holder===myId&&(pttHeld||openMic)){setFloor(myId,priority,m.queue);chime(true);
+        if(kpi.pttDownAt){kpi.floorMs=Date.now()-kpi.pttDownAt;renderKpi();}}
       else setFloor(m.holder||null,m.holder?(peers.get(m.holder)?.priority||m.priority||0):0,m.queue);
     }
     applyMic();return;}
@@ -293,7 +322,10 @@ function upsertPeer(m,now){let p=peers.get(m.from);
   return p;}
 function ensurePc(id){const p=peers.get(id)||upsertPeer({from:id},Date.now());
   if(p.pc&&p.pc.connectionState!=="closed")return p;
-  const pc=new RTCPeerConnection({iceServers:ICE,iceCandidatePoolSize:4});p.pc=pc;
+  /* Pre-allocated media sockets / minimized probing: larger ICE pool,
+     max-bundle + rtcp-mux so audio/video/control share one transport. */
+  const pc=new RTCPeerConnection({iceServers:ICE,iceCandidatePoolSize:8,
+    bundlePolicy:"max-bundle",rtcpMuxPolicy:"require"});p.pc=pc;
   if(localStream)localStream.getAudioTracks().forEach(t=>{const s=pc.addTrack(t,localStream);s._audio=true;
     try{const pr=s.getParameters();pr.encodings=[{maxBitrate:32000}];s.setParameters(pr);}catch(e){}});
   else{const tr=pc.addTransceiver("audio",{direction:"recvonly"});tr.sender._audio=true;}
@@ -368,6 +400,7 @@ async function join(c){c=normalizeCode(c);
   $("code").value=code;key=await deriveKey(code);
   topic="tt-talk/v2/"+await shaHex("tt-talk-topic-v2:"+code);
   joined=true;brokerIdx=0;reconnectMs=1000;privateTo=null;setFloor(null,0,[]);
+  kpi.joinStart=Date.now();kpi.liveMs=null;kpi.floorMs=null;kpi.retries=0;renderKpi();
   await acquireMic();
   $("joinCard").classList.add("hidden");$("talkCard").classList.remove("hidden");$("dataCard").classList.remove("hidden");
   if(mode==="group")$("groupCard").classList.remove("hidden");
@@ -455,7 +488,7 @@ $("shareBtn").onclick=()=>{const text="Join my ThrottleTrail "+(mode==="group"?"
 $("copyBtn").onclick=()=>{if(window.AndroidTalk&&AndroidTalk.copy)AndroidTalk.copy(code);
   else if(navigator.clipboard)navigator.clipboard.writeText(code);setStatus("Code <b>"+esc(code)+"</b> copied.");};
 const ptt=$("ptt");
-function pttDown(e){e.preventDefault();if(muted||pttHeld)return;pttHeld=true;
+function pttDown(e){e.preventDefault();if(muted||pttHeld)return;pttHeld=true;kpi.pttDownAt=Date.now();
   if(requestFloor()){applyMic();sendState();}else applyMic();}
 function pttUp(e){e.preventDefault();if(!pttHeld)return;pttHeld=false;
   if(floorMine()&&!openMic)releaseFloor();applyMic();sendState();}
@@ -504,11 +537,19 @@ if(CONFIG){mode=CONFIG.mode||"talk";
   if(CONFIG.code){$("code").value=normalizeCode(CONFIG.code);if(CONFIG.autoJoin!==false)join(CONFIG.code);}}
 window.TTTalk={join,leave,normalizeCode,genCode,myId:()=>myId,code:()=>code,version:2,
   externalPtt(down){if(!joined)return false;
-    if(down){if(muted||pttHeld)return true;pttHeld=true;
+    if(down){if(muted||pttHeld)return true;pttHeld=true;kpi.pttDownAt=Date.now();
       if(requestFloor()){applyMic();sendState();}else applyMic();}
     else{if(!pttHeld)return true;pttHeld=false;
       if(floorMine()&&!openMic)releaseFloor();applyMic();sendState();}
     return true;},
   preset(text,emergency){return presetSend(text,!!emergency);},
+  /* Native network monitor (roadmap 3 equivalent): online / lan / offline.
+     LAN/offline keeps peer media + decentralized floor arbitration;
+     ProSe PC5 itself is not available to consumer apps. */
+  networkHint(mode){kpi.mode=mode;renderKpi();
+    if(mode==="online"){connectMqtt();restartAllIce();sendHello();}
+    else setStatus("Network "+esc(mode)+" — LAN peer-to-peer + decentralized floor; presets still send when a path exists.");
+    return true;},
+  kpi:()=>Object.assign({},kpi),
   joined:()=>joined};
 </script></body></html>

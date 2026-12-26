@@ -33,6 +33,7 @@
 
     <!-- Checking GitHub for new releases and installing them. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- Route Talk / helmet voice to a Bluetooth helmet headset, speaker fallback. -->

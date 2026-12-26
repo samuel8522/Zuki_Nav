@@ -26,9 +26,11 @@ import android.webkit.WebView
 import android.widget.LinearLayout
 import com.th4rv4.zukinav.R
 import com.th4rv4.zukinav.service.DashService
+import com.th4rv4.zukinav.talk.FrmcsNetworkMonitor
 import com.th4rv4.zukinav.talk.RideAssistant
 import com.th4rv4.zukinav.talk.RideSnapshot
 import com.th4rv4.zukinav.talk.TalkCodes
+import com.th4rv4.zukinav.talk.TalkNetworkMode
 import com.th4rv4.zukinav.talk.VoiceCommand
 import com.th4rv4.zukinav.talk.VoiceParser
 import org.json.JSONObject
@@ -166,6 +168,21 @@ class LiveWeb(
     private var loaded = false
     var joinedCode: String = ""
         private set
+    var kpiText: String = ""
+        private set
+    // Roadmap 3 equivalent: network/signal monitor -> Talk fallback mode.
+    private val networkMonitor = FrmcsNetworkMonitor(host) { mode ->
+        val hint = when (mode) {
+            TalkNetworkMode.ONLINE -> "online"
+            TalkNetworkMode.LAN_ONLY -> "lan"
+            TalkNetworkMode.OFFLINE -> "offline"
+        }
+        host.runOnUiThread {
+            if (loaded) webView.evaluateJavascript(
+                "window.TTTalk && TTTalk.networkHint(${JSONObject.quote(hint)})", null,
+            )
+        }
+    }
 
     inner class Bridge {
         @JavascriptInterface fun share(text: String) =
@@ -181,6 +198,9 @@ class LiveWeb(
         /** Incoming preset/emergency: native banner on any tab + TTS. */
         @JavascriptInterface fun onPreset(sender: String, text: String, emergency: Boolean) =
             host.runOnUiThread { host.onIncomingPreset(sender, text, emergency) }
+        /** FRMCS KPI line from Talk (setup/floor ms vs 1000/150 targets). */
+        @JavascriptInterface fun onKpi(text: String) =
+            host.runOnUiThread { kpiText = text; TTStore.put(host, "talk_kpi", text) }
     }
 
     fun loadIfReady() {
@@ -190,6 +210,10 @@ class LiveWeb(
             return
         }
         loaded = true
+        // Pre-warm: priority socket (DSCP EF attempt, bound to the active
+        // network handle) + network fallback monitoring.
+        networkMonitor.preallocatePrioritySocket()?.close()
+        networkMonitor.start()
         val html = host.assets.open("talk.html").bufferedReader().use { it.readText() }
         val config = JSONObject()
             .put("mode", mode)

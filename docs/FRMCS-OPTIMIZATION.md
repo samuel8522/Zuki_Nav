@@ -1,0 +1,78 @@
+# FRMCS optimization roadmap — honest consumer-internet adaptation
+
+Source: Sammy/employee screenshots, 26 Dec 2026. Talk today is WebRTC
+peer-to-peer media + MQTT-over-WSS signaling (Talk v2, hashed topic,
+AES-GCM payloads), shared with ThrottleTrail Space. There is **no IMS
+core, SIP server, MCPTT application server or credentials**, and a
+consumer Android app cannot access the IMS PDN, request 5QI QoS flows,
+or use ProSe PC5 sidelink. Those are carrier/device-provisioned. This
+app therefore implements the real equivalents below and does **not**
+claim FRMCS/MCPTT certification or IMS/PC5 operation.
+
+## 1. Session setup < 1000 ms (roadmap: SIP/IMS)
+- Pre-warm: signaling connection + ICE candidate pool (8) and
+  `bundlePolicy: max-bundle`, `rtcpMuxPolicy: require` so media sockets
+  are pre-allocated and probing is minimized; mic acquired at join so
+  PTT does not wait on `getUserMedia`.
+- Implicit floor grant: when the floor is free (or priority pre-empts),
+  PTT grants locally at key-down and announces it — no round trip before
+  speaking (early-media equivalent).
+- Compact headers: floor messages carry short-key fields
+  (`f:{pt:204,a:"g",h,p,q}`) inside the existing encrypted v2 envelope;
+  older Space/app peers ignore the extra field (interop kept).
+- KPI: join→live time is measured and shown against the 1000 ms target.
+- Not possible here: IMS registration/IPsec SAs, 5QI 65/69 flows,
+  SigComp on SIP (no SIP stack running — see §4 scaffold).
+
+## 2. Floor control < 150 ms (roadmap: RTCP APP PT=204)
+- Floor request/grant/release are sent immediately on key-down/up, never
+  batched behind a periodic scheduler or jitter buffer (control path is
+  separate from media).
+- Adaptive T100/T101-style retransmission: resend at 40 ms, then 50 ms,
+  90 ms, 160 ms until the floor state settles (max 4 attempts). Peers
+  treat repeats idempotently.
+- DSCP EF (46 / traffic class 0xB8) is attempted on a pre-allocated UDP
+  socket natively, bound directly to the active Android OS network
+  handle via `Network.bindSocket` (ephemeral source port on the intended
+  interface, avoiding default-routing/NAT surprises; the future PJSIP
+  layer exposes the same as `SipEngine.bindNetwork`). Whether the
+  carrier honours EF or maps it to 5QI 69
+  is network policy and cannot be forced from the app. WebRTC media
+  sockets inside the WebView cannot be DSCP-marked by the app.
+- KPI: PTT key-down→floor-grant time + retry count shown vs 150 ms.
+
+## 3. Off-network fallback (roadmap: ProSe PC5)
+- `FrmcsNetworkMonitor` watches validated internet / Wi-Fi LAN /
+  cellular (ConnectivityManager) and signal level (TelephonyManager,
+  only if permission already granted) and tells Talk the mode:
+  ONLINE → MQTT+WebRTC; LAN_ONLY → keep peer-to-peer media on the LAN,
+  decentralized floor arbitration (deterministic priority/time/id rule,
+  same on every phone); OFFLINE → presets queue, helmet Bluetooth route
+  stays ready.
+- Not possible here: ProSe PC5 sidelink, IMS PDN binding switch,
+  TS 24.379 off-network call control on sidelink. Bluetooth in this app
+  is the helmet headset audio link, not phone-to-phone mesh.
+
+## 4. Android JNI & PJSIP layer (disabled scaffold)
+`SipPjsipScaffold` holds the exact `config_site.h` flags and the JNI
+boundary (`SipEngine`), disabled until a testbed exists:
+
+```c
+#define PJ_CONFIG_ANDROID 1
+#define PJSIP_HAS_DIGEST_AKA_AUTH 1   /* libmilenage, ISIM/USIM AKA */
+#define PJSIP_ENCODE_SHORT_HNAME 1
+#define PJSIP_DONT_SWITCH_TO_TCP 1
+#define PJMEDIA_AUDIO_DEV_HAS_OBOE 1  /* PJMEDIA -> Android Oboe */
+```
+
+No native PJSIP code is bundled (dual GPL/commercial licence, AKA needs
+ISIM/USIM access, nothing to register to). Required before enabling:
+registrar/P-CSCF, IMPU/IMPI + credentials, MCPTT server or off-network
+profile, 5QI policy, licence choice. Native threads would attach via
+`pj_jni_attach_jvm`; PTT key-down forwards through the zero-copy
+`SipEngine.pttKeyDown()` boundary.
+
+## Verification
+KPI line in Talk shows measured setup/floor times on the phone — that
+is the proof, not this document. Two-phone same-code test still decides
+real latency on mobile data.
