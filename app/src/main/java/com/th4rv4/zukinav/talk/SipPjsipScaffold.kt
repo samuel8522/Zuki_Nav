@@ -61,4 +61,11 @@ interface SipEngine {
     /** Pre-open the Oboe audio stream in standby: no warm-up at key-down. */
     fun preOpenOboeStandby()
     fun onFloorGranted(callback: (holderId: String) -> Unit)
+    /**
+     * TelephonyCallback signal/service events forwarded to native.
+     * OFF_NETWORK is the switch-to-ProSe-PC5 point on a provisioned
+     * device; consumer builds use LAN/off-network fallback instead.
+     */
+    fun onSignalStateChanged(state: SignalState, signalLevel: Int)
+    fun switchToProSePc5()
 }

@@ -54,6 +54,29 @@ class FrmcsOptimizationTest {
         )
     }
 
+    @Test fun signalStateMachineHysteresis() {
+        assertEquals(
+            SignalState.OFF_NETWORK,
+            SignalStateMachine.next(SignalState.ONLINE, signalLevel = 0, inService = true),
+        )
+        assertEquals(
+            SignalState.OFF_NETWORK,
+            SignalStateMachine.next(SignalState.ONLINE, signalLevel = 4, inService = false),
+        )
+        assertEquals(
+            SignalState.DEGRADED,
+            SignalStateMachine.next(SignalState.OFF_NETWORK, signalLevel = 2, inService = true),
+        )
+        assertEquals(
+            SignalState.ONLINE,
+            SignalStateMachine.next(SignalState.DEGRADED, signalLevel = 3, inService = true),
+        )
+        assertEquals(
+            SignalState.DEGRADED,
+            SignalStateMachine.next(SignalState.DEGRADED, signalLevel = -1, inService = true),
+        )
+    }
+
     @Test fun kpiSummaryAndTargets() {
         val k = TalkKpi(joinToLiveMs = 640, pttToFloorMs = 90, floorRetries = 1)
         assertEquals(true, k.setupWithinTarget())

@@ -49,6 +49,12 @@ claim FRMCS/MCPTT certification or IMS/PC5 operation.
   decentralized floor arbitration (deterministic priority/time/id rule,
   same on every phone); OFFLINE → presets queue, helmet Bluetooth route
   stays ready.
+- Signal monitoring uses `TelephonyCallback` (API 31+, only when
+  READ_PHONE_STATE is already granted) feeding a hysteresis state
+  machine ONLINE → DEGRADED → OFF_NETWORK; OFF_NETWORK is the
+  switch-to-PC5 point on a provisioned device and the LAN/offline
+  fallback point here. JNI boundary: `SipEngine.onSignalStateChanged`
+  / `switchToProSePc5`.
 - Not possible here: ProSe PC5 sidelink, IMS PDN binding switch,
   TS 24.379 off-network call control on sidelink. Bluetooth in this app
   is the helmet headset audio link, not phone-to-phone mesh.

@@ -149,6 +149,28 @@ object DecentralizedFloor {
         winner(others + myClaim)?.id == myClaim.id
 }
 
+/**
+ * Signal state machine (roadmap 3): cellular signal level (0-4, -1
+ * unknown) + service state drive ONLINE -> DEGRADED -> OFF_NETWORK with
+ * hysteresis, so a one-sample dip does not flap the mode. OFF_NETWORK is
+ * where a provisioned device would switch to ProSe PC5; here it switches
+ * Talk to LAN peer-to-peer + decentralized floor (consumer equivalent).
+ */
+enum class SignalState { ONLINE, DEGRADED, OFF_NETWORK }
+
+object SignalStateMachine {
+    fun next(current: SignalState, signalLevel: Int, inService: Boolean): SignalState = when {
+        !inService -> SignalState.OFF_NETWORK
+        signalLevel < 0 -> current // unknown: hold state
+        signalLevel == 0 -> SignalState.OFF_NETWORK
+        signalLevel == 1 ->
+            if (current == SignalState.OFF_NETWORK) SignalState.DEGRADED else SignalState.DEGRADED
+        signalLevel >= 3 -> SignalState.ONLINE
+        else -> // level 2: hysteresis band, only recover one step
+            if (current == SignalState.OFF_NETWORK) SignalState.DEGRADED else current
+    }
+}
+
 /** Network modes the fallback monitor can report to Talk. */
 enum class TalkNetworkMode { ONLINE, LAN_ONLY, OFFLINE }
 

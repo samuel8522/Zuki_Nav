@@ -30,8 +30,13 @@ class FrmcsNetworkMonitor(
 ) {
     private val cm = context.getSystemService(ConnectivityManager::class.java)
     private var callback: ConnectivityManager.NetworkCallback? = null
+    private var telephonyCallback: Any? = null
     @Volatile var mode: TalkNetworkMode = TalkNetworkMode.OFFLINE
         private set
+    @Volatile var signalState: SignalState = SignalState.ONLINE
+        private set
+    @Volatile private var lastSignalLevel: Int = -1
+    @Volatile private var lastInService: Boolean = true
 
     /**
      * Bind a socket's ephemeral source port directly to the active Android
@@ -80,7 +85,12 @@ class FrmcsNetworkMonitor(
         val wifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true ||
             caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true
         val cellular = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
-        val next = NetworkFallback.decide(validated, wifi, cellular, signalLevel())
+        val level = if (lastSignalLevel >= 0) lastSignalLevel else signalLevel()
+        signalState = SignalStateMachine.next(signalState, level, lastInService)
+        // OFF_NETWORK = the ProSe PC5 switch point on a provisioned device;
+        // here cellular is treated as gone so Talk falls back to LAN/offline.
+        val cellularUsable = cellular && signalState != SignalState.OFF_NETWORK
+        val next = NetworkFallback.decide(validated, wifi, cellularUsable, level)
         if (next != mode) {
             mode = next
             onMode(next)
@@ -102,10 +112,39 @@ class FrmcsNetworkMonitor(
         } catch (e: Exception) {
             // Monitoring is best-effort; Talk still works without it.
         }
+        startTelephonyCallback()
+    }
+
+    private fun startTelephonyCallback() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        if (context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) !=
+            PackageManager.PERMISSION_GRANTED
+        ) return
+        try {
+            val tm = context.getSystemService(TelephonyManager::class.java) ?: return
+            val cb = FrmcsTelephonyCallback { level, inService ->
+                lastSignalLevel = level
+                lastInService = inService
+                evaluate()
+            }
+            telephonyCallback = cb
+            tm.registerTelephonyCallback(context.mainExecutor, cb)
+        } catch (e: Exception) {
+            // Best-effort; connectivity monitoring still drives fallback.
+        }
     }
 
     fun stop() {
         callback?.let { try { cm?.unregisterNetworkCallback(it) } catch (e: Exception) {} }
         callback = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            (telephonyCallback as? FrmcsTelephonyCallback)?.let { cb ->
+                try {
+                    context.getSystemService(TelephonyManager::class.java)
+                        ?.unregisterTelephonyCallback(cb)
+                } catch (e: Exception) {}
+            }
+        }
+        telephonyCallback = null
     }
 }
